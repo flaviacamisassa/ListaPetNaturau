@@ -425,6 +425,7 @@ function limpaPetiscosItems(){
   ['petiscos','caldos','saborizantes','nutrally','mastigaveis'].forEach(k=>{ if(!Array.isArray(pit[k])) pit[k]=[]; });
   const dd=arr=>{ const seen={}, out=[]; (arr||[]).forEach(x=>{ const k=_pnorm(x); if(k && !seen[k]){ seen[k]=1; out.push(x); } }); return out; };
   pit.petiscos=(pit.petiscos||[]).filter(x=>!/hamburgu|hamb\u00fargu/i.test(x));
+  ['petiscos','mastigaveis','nutrally'].forEach(src=>{ pit[src]=(pit[src]||[]).filter(x=>!/moela de frango/i.test(x)); });
   const moveKeys=[/orelha/i, /pesco[cç]o de pato/i];
   ['petiscos','nutrally'].forEach(src=>{ (pit[src]||[]).slice().forEach(x=>{ if(moveKeys.some(r=>r.test(x))){ if(!pit.mastigaveis.some(y=>_pnorm(y)===_pnorm(x))) pit.mastigaveis.push(x); pit[src]=pit[src].filter(y=>y!==x); } }); });
   ['petiscos','caldos','saborizantes','nutrally','mastigaveis'].forEach(k=>{ pit[k]=dd(pit[k]); });
@@ -452,6 +453,7 @@ function ensureDbShape(){
   if(!state.db.assinaturas) state.db.assinaturas={};
   if(!state.db.config) state.db.config={};
   if(!state.db.auditLog) state.db.auditLog=[];
+  if(!state.db.planosAcao) state.db.planosAcao=[];
 }
 
 async function saveData() {
@@ -489,6 +491,8 @@ function render() {
   if (!state.db) { renderNoData(); return; }
   renderNav();
   if (state.role!=='fiscal' && (!getResp() || state.page==='identificacao')) return renderIdentificacao();
+  if (state.role!=='fiscal' && state.page==='planos') return renderPlanos();
+  if (state.role!=='fiscal' && state.page==='plano_novo') return renderPlanoForm();
   if (state.role==='renata'){
     if (state.page==='comidas') return renderComidasRenata();
     if (state.page==='petiscos') return renderPetiscos();
@@ -1848,7 +1852,7 @@ function fifoLookup(mpNome){
   const pool=comSaldo.length?comSaldo:cand;
   pool.sort((a,b)=>_dataKey(a.data).localeCompare(_dataKey(b.data)));
   const e=pool[0];
-  return {marca:(e.marca||e.fornecedor||''), lote:(e.lote||'')};
+  return {marca:(e.marca||e.fornecedor||''), lote:(e.lote||''), fornecedor:(e.fornecedor||''), nf:(e.nf||''), validade:(e.validade||'')};
 }
 
 function gerarRelatorio(){
@@ -3169,11 +3173,12 @@ function setResp(v){ try{ localStorage.setItem('petnaturau-responsavel',v||''); 
 
 // ── RECEBIMENTO DE MATÉRIA-PRIMA (Gui) — alimenta o FIFO direto ──
 function mpSugestoes(){
-  const set=new Set();
-  (state.db.recipes||[]).forEach(r=>(r.ingredients||[]).forEach(i=>{ try{ set.add(normalizeName(i.n)); }catch(e){ set.add(i.n); } }));
-  Object.values(PETISCO_COMP).forEach(c=>(c.mp||[]).forEach(m=>{ if(String(m).toLowerCase().indexOf('vinagre')<0) set.add(m); }));
-  (typeof CARNES_BASE!=='undefined'?CARNES_BASE:[]).forEach(c=>set.add(c));
-  return [...set].filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt'));
+  const seen={}, out=[];
+  const add=n=>{ if(!n) return; const k=(''+n).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim(); if(k && !seen[k]){ seen[k]=1; out.push(n); } };
+  (state.db.recipes||[]).forEach(r=>(r.ingredients||[]).forEach(i=>{ try{ add(normalizeName(i.n)); }catch(e){ add(i.n); } }));
+  Object.values(PETISCO_COMP).forEach(c=>(c.mp||[]).forEach(m=>{ if(String(m).toLowerCase().indexOf('vinagre')<0) add(m); }));
+  (typeof CARNES_BASE!=='undefined'?CARNES_BASE:[]).forEach(add);
+  return out.sort((a,b)=>a.localeCompare(b,'pt'));
 }
 function setRecebEdit(f,val){ if(!state.recebEdit) state.recebEdit={}; state.recebEdit[f]=val; }
 function recebFoto(input, idx){
@@ -3399,24 +3404,28 @@ function renderHigienizacao(){
 }
 
 // ── RE005/POP3 — CONDUTA (mensal) ──
-function setConduta(k,v){ if(!state.condutaEdit) state.condutaEdit={itens:{}}; if(k==='_obs') state.condutaEdit.obs=v; else if(k==='_data') state.condutaEdit.data=v; else state.condutaEdit.itens[k]=v; }
+function setConduta(k,v){ if(!state.condutaEdit) state.condutaEdit={itens:{},itensObs:{}}; if(!state.condutaEdit.itensObs) state.condutaEdit.itensObs={}; if(k==='_obs') state.condutaEdit.obs=v; else if(k==='_data') state.condutaEdit.data=v; else if((''+k).indexOf('obs_')===0) state.condutaEdit.itensObs[(''+k).slice(4)]=v; else state.condutaEdit.itens[k]=v; }
 function saveConduta(){ const e=state.condutaEdit||{itens:{}}; const it=e.itens||{};
   const faltam=CONDUTA_ITENS.filter((_,i)=>!it[i]);
   if(faltam.length){ toast('⚠️ Responda todos os '+CONDUTA_ITENS.length+' itens (faltam '+faltam.length+')'); return; }
   if(!state.db.conduta) state.db.conduta=[];
-  state.db.conduta.push({id:'cd'+Date.now(), data:e.data||state.today.date, itens:it, obs:e.obs||'', responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR')});
+  state.db.conduta.push({id:'cd'+Date.now(), data:e.data||state.today.date, itens:it, itensObs:e.itensObs||{}, obs:e.obs||'', responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR')});
   logAudit('conduta do colaborador', fmtD(e.data||state.today.date)); saveData(); toast('✅ Conduta registrada'); state.condutaEdit=null; navigate('menu'); }
 function renderConduta(){
   const e=state.condutaEdit||{itens:{}}; const it=e.itens||{};
   let html=_voltar()+modoBanner('Conduta do colaborador — RE005/POP3 · mensal');
   html+=`<div class="card"><div class="field" style="margin-bottom:8px"><label>Data da verificação</label><input type="date" value="${e.data||state.today.date}" oninput="setConduta('_data',this.value)"></div>
     <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Toque em Conforme (C) ou Não conforme (NC) para cada item.</div>`;
+  const cobs=e.itensObs||{};
   html+=CONDUTA_ITENS.map((item,i)=>`<div style="padding:8px 0;border-bottom:1px solid var(--border)">
     <div style="font-size:13px;margin-bottom:5px">${i+1}. ${item}</div>
     <div style="display:flex;gap:6px">
       <button class="btn btn-sm" style="flex:1;${it[i]==='C'?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setConduta(${i},'C');renderConduta()">Conforme</button>
-      <button class="btn btn-sm" style="flex:1;${it[i]==='NC'?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="setConduta(${i},'NC');renderConduta()">Não conforme</button>
-    </div></div>`).join('');
+      <button class="btn btn-sm" style="flex:1;${it[i]==='NC'?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="setConduta(${i},'NC');renderConduta()">Não conf.</button>
+      <button class="btn btn-sm" style="flex:1;${it[i]==='NA'?'background:#888;color:#fff;border-color:#888':''}" onclick="setConduta(${i},'NA');renderConduta()">N/A</button>
+    </div>
+    ${it[i]==='NC'?`<input type="text" placeholder="O que foi feito (ação corretiva)" value="${_esc(cobs[i])}" oninput="setConduta('obs_${i}',this.value)" style="margin-top:6px"><button class="btn btn-sm" style="margin-top:6px;border-color:#8e44ad;color:#8e44ad" onclick="novoPlanoDe('Conduta — ${item.replace(/'/g,"\\'").replace(/"/g,'&quot;')}')"><i class="fas fa-clipboard-list"></i> Abrir plano de ação</button>`:''}
+    </div>`).join('');
   html+=`<div class="field" style="margin-top:10px"><label>Observações</label><input type="text" placeholder="Opcional" value="${_esc(e.obs)}" oninput="setConduta('_obs',this.value)"></div>
     <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="saveConduta()"><i class="fas fa-save"></i> Salvar conduta</button></div>`;
   document.getElementById('content').innerHTML=html;
@@ -3520,7 +3529,7 @@ function renderTempEquip(){
   if(algumAlerta){
     html+=`<div style="background:#fdecea;border:1px solid #C0392B;border-radius:8px;padding:9px 11px;margin-top:12px;font-size:12px;color:#922">
       <b>⚠️ Temperatura acima do limite (-12 °C).</b> Verifique o equipamento. Se continuar alto, comunique a gerência.</div>`;
-    html+=_tap('Gerência comunicada?','__gerencia',rec.__gerencia,['Sim','Não'],'setTempAlerta','renderTempEquip');
+    html+=_tap('Gerência comunicada?','gerencia',rec.__gerencia,['Sim','Não'],'setTempAlerta','renderTempEquip');
     html+=`<div class="field" style="margin-top:6px"><label>Providência / observação</label><input type="text" value="${_esc(rec.__obsAlerta)}" oninput="setTempAlerta('obsAlerta',this.value)"></div>`;
   }
   html+=`<div style="font-size:10px;color:var(--text-3);margin-top:8px">Ideais: geladeira máx. 7 °C · freezer -12 °C ou mais frio (ideal -18 °C).</div>
@@ -3818,6 +3827,9 @@ function renderRT(key){
     html+=`<div style="margin-bottom:10px"><span style="font-size:12px;font-weight:700;background:${st.bg};color:${st.fg};padding:5px 12px;border-radius:14px">${st.label}</span></div>`; }
   html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:10px"><b>${cfg.cod}</b> · ${cfg.per}. ${cfg.ajuda}</div>`;
   if(state.role==='lorian') html+=`<div style="margin:0 0 12px">`+botaoAssinar('rt_'+key,cfg.titulo)+assinaturaHTML('rt_'+key)+`</div>`;
+  if(key==='rastreab'){ const fontes=fontesRastreab();
+    html+=`<div class="card" style="margin-bottom:10px;background:#eef3df;border:1px solid #cfe0a8"><div style="font-weight:700;font-size:13px;margin-bottom:5px"><i class="fas fa-wand-magic-sparkles" style="color:#5a7a1e"></i> Gerar automático</div><div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Escolha uma produção já lançada — eu puxo as matérias-primas, fornecedor, lote, NF, validade e temperatura.</div><select id="rastreab-fonte"><option value="">— escolher produção —</option>`+fontes.map(f=>`<option value="${_esc(f.v)}">${_esc(f.label)}</option>`).join('')+`</select><button class="btn btn-primary btn-full" style="margin-top:8px" onclick="fillRastreab(document.getElementById('rastreab-fonte').value)"><i class="fas fa-bolt"></i> Puxar dados</button>${fontes.length?'':'<div style=\"font-size:11px;color:var(--text-3);margin-top:6px\">Nenhuma produção lançada ainda.</div>'}</div>`;
+  }
   html+=`<div class="card"><div class="field" style="margin-bottom:8px"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setRTval('__data',this.value)"></div>`;
   cfg.campos.forEach(c=>{ const v=e.vals[c.k]||'';
     html+=`<div class="field" style="margin-bottom:8px"><label>${c.label}</label>`;
@@ -3896,8 +3908,14 @@ function renderMonitor(which){
   else if(which==='conduta'){
     const arr=(state.db.conduta||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''));
     if(!arr.length) html+=_monEmpty('Nenhuma verificação de conduta lançada.');
-    html+=arr.map(r=>{ const its=r.itens||{}; const vals=Object.values(its); const nc=vals.filter(v=>v==='NC'||v==='Não conforme').length; const c=vals.filter(v=>v==='C'||v==='Conforme').length;
-      return `<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(r.data)}</div><div style="font-size:12px;color:var(--text-2);margin-top:2px">${c} conforme · ${nc} não conforme${r.obs?(' · '+_esc(r.obs)):''}</div></div>`;
+    const LBL={C:'Conforme',NC:'Não conforme',NA:'N/A'};
+    html+=arr.map(r=>{ const its=r.itens||{}; const obs=r.itensObs||{};
+      const nc=Object.values(its).filter(v=>v==='NC').length;
+      const rows=(typeof CONDUTA_ITENS!=='undefined'?CONDUTA_ITENS:[]).map((item,i)=>{ const st=its[i]; if(!st) return '';
+        const cor=st==='C'?'#2e7d32':(st==='NC'?'#C0392B':'#888');
+        return `<div style="font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)"><span>${i+1}. ${item}</span> — <b style="color:${cor}">${LBL[st]||st}</b>${(st==='NC'&&obs[i])?`<div style="font-size:11px;color:#C0392B">Ação: ${_esc(obs[i])}</div>`:''}</div>`;
+      }).join('');
+      return `<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(r.data)}${r.responsavel?(' · '+_esc(r.responsavel)):''} ${nc?`<span style="color:#C0392B;font-size:11px">(${nc} NC)</span>`:''}</div>${rows}${r.obs?`<div style="font-size:11px;color:var(--text-2);margin-top:3px">Obs: ${_esc(r.obs)}</div>`:''}</div>`;
     }).join('');
   }
   else if(which==='pragas'){
@@ -3921,13 +3939,15 @@ function renderMonitor(which){
     if(!dias.length) html+=_monEmpty('Nenhum cozimento lançado.');
     dias.slice(0,6).forEach(d=>{ const rec=cs[d]||{}; const carnes=Object.keys(rec).filter(k=>rec[k]&&(rec[k].temp||rec[k].qtd));
       if(!carnes.length) return;
-      html+=`<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(d)}</div>`+carnes.map(cn=>`<div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0"><span>${cn}</span><span style="font-weight:700">${rec[cn].temp?(_esc(rec[cn].temp)+'°C'):''}${rec[cn].qtd?(' · '+_esc(rec[cn].qtd)+' emb'):''}</span></div>`).join('')+`</div>`;
+      html+=`<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(d)}</div>`+carnes.map(cn=>{ const fl=fifoLookup(cn);
+        return `<div style="padding:3px 0;border-bottom:1px solid var(--border)"><div style="display:flex;justify-content:space-between;font-size:12px"><span><b>${cn}</b></span><span style="font-weight:700">${rec[cn].temp?(_esc(rec[cn].temp)+'°C'):''}${rec[cn].qtd?(' · '+_esc(rec[cn].qtd)+' emb'):''}</span></div><div style="font-size:11px;color:var(--text-2)">Fornecedor: ${_esc(fl.fornecedor||fl.marca)||'—'} · Lote: ${_esc(fl.lote)||'—'}${fl.nf?(' · NF '+_esc(fl.nf)):''}</div></div>`; }).join('')+`</div>`;
     });
     const hist=(state.db.history||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||''));
     html+=`<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-2);margin:12px 0 6px">Comidas (temperaturas)</div>`;
     const comHist=hist.filter(h=>h.temps&&Object.keys(h.temps).length);
     if(!comHist.length) html+=_monEmpty('Nenhuma temperatura de comida registrada.');
-    comHist.slice(0,6).forEach(h=>{ html+=`<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(h.date)}</div>`+Object.keys(h.temps).map(nm=>`<div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0"><span>${nm}</span><span style="font-weight:700">${_esc(h.temps[nm])}°C</span></div>`).join('')+`</div>`; });
+    comHist.slice(0,6).forEach(h=>{ html+=`<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(h.date)}${(h.recipes&&h.recipes.length)?(' · '+_esc(h.recipes.slice(0,2).join(', '))):''}</div>`+Object.keys(h.temps).map(nm=>{ const fl=fifoLookup(nm);
+      return `<div style="padding:3px 0;border-bottom:1px solid var(--border)"><div style="display:flex;justify-content:space-between;font-size:12px"><span><b>${nm}</b></span><span style="font-weight:700">${_esc(h.temps[nm])}°C</span></div><div style="font-size:11px;color:var(--text-2)">Fornecedor: ${_esc(fl.fornecedor||fl.marca)||'—'} · Lote: ${_esc(fl.lote)||'—'}${fl.nf?(' · NF '+_esc(fl.nf)):''}</div></div>`; }).join('')+`</div>`; });
   }
   document.getElementById('content').innerHTML=html;
 }
@@ -3969,7 +3989,8 @@ function renderFlaviaMenu(){
   html+=card('rt_recall','fa-rotate-left','Recolhimento / recall','RE005/POP9','A cada ocorrência','#8e44ad');
   html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Fiscalização</div>`;
   html+=card('fiscalprev','fa-clipboard-check','Prévia da fiscalização (MAPA)','Termo de Fiscalização BPF','Ver como o fiscal vê','#37474F');
-  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Auditoria</div>`;
+  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Tratativas & Auditoria</div>`;
+  html+=card('planos','fa-clipboard-list','Planos de ação (5W2H)','Não conformidades','Tratativas','#8e44ad');
   html+=card('auditoria','fa-list-check','Trilha de auditoria','Quem fez o quê, quando','Só leitura','#455a64');
   html+=`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:none;margin-bottom:8px;cursor:pointer" onclick="baixarBackup()"><div style="width:42px;height:42px;border-radius:10px;background:#455a64;display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto"><i class="fas fa-download"></i></div><div style="flex:1"><div style="font-weight:700;font-size:14px">Baixar backup dos dados</div><div style="font-size:10px;color:var(--text-3)">Cópia .json datada p/ retenção</div></div><i class="fas fa-chevron-right" style="color:var(--text-3)"></i></button>`;
   document.getElementById('content').innerHTML=html;
@@ -4085,24 +4106,74 @@ function renderAcompanhamento(){
   document.getElementById('content').innerHTML=html;
 }
 
+/* ---- Rastreabilidade automática ---- */
+function fontesRastreab(){
+  const out=[];
+  (state.db.history||[]).forEach(h=>{ if(h.id) out.push({v:'comida|'+h.id, label:fmtD(h.date)+' — Comida: '+(((h.recipes||[]).slice(0,2).join(', '))||'produção')}); });
+  (state.db.petiscosHistory||[]).forEach(p=>{ if(p.id) out.push({v:'petisco|'+p.id, label:fmtD(p.date)+' — '+p.item}); });
+  Object.keys(state.db.carnesSexta||{}).forEach(d=>{ const rec=state.db.carnesSexta[d]||{}; Object.keys(rec).forEach(cn=>{ if(rec[cn]&&(rec[cn].temp||rec[cn].qtd)) out.push({v:'carne|'+d+'::'+cn, label:fmtD(d)+' — Carne: '+cn}); }); });
+  return out.sort((a,b)=>b.label.localeCompare(a.label));
+}
+function _mpLinha(nome, tempTxt){ const fl=fifoLookup(nome); return nome+' — forn: '+(fl.fornecedor||fl.marca||'?')+' · lote: '+(fl.lote||'?')+(fl.nf?(' · NF '+fl.nf):'')+(fl.validade?(' · val '+fmtD(fl.validade)):'')+(tempTxt?(' · temp '+tempTxt):''); }
+function fillRastreab(val){
+  if(!val){ toast('Escolha uma produção'); return; }
+  if(!state.rtEdit||state.rtEditKey!=='rastreab'){ state.rtEdit={vals:{},anexos:[]}; state.rtEditKey='rastreab'; }
+  const V=state.rtEdit.vals; const sp=val.split('|'); const tipo=sp[0], ref=sp.slice(1).join('|');
+  let item='',dataFab='',qtd='',hi='',hf='',lines=[];
+  if(tipo==='comida'){ const h=(state.db.history||[]).find(x=>x.id===ref); if(!h){ toast('Produção não encontrada'); return; }
+    item=((h.recipes||[]).join(', '))||'Comida'; dataFab=h.date;
+    let mp=[]; try{ mp=computeMP(h.selected||{}); }catch(e){}
+    lines=mp.map(e=>_mpLinha(e.name, (h.temps&&h.temps[e.name])?(h.temps[e.name]+'°C'):'')); }
+  else if(tipo==='petisco'){ const p=(state.db.petiscosHistory||[]).find(x=>x.id===ref); if(!p){ toast('Produção não encontrada'); return; }
+    item=p.item; dataFab=p.date; qtd=p.emb||''; hi=p.entrada||''; hf=p.saida||'';
+    const comp=PETISCO_COMP[p.item]||petiscoInfo(p.item,p.category); const mps=(comp.mp&&comp.mp.length)?comp.mp:[p.item];
+    lines=mps.map(m=>_mpLinha(m, p.tempSai?(p.tempSai+'°C'):'')); }
+  else if(tipo==='carne'){ const dd=ref.split('::'); const d=dd[0], cn=dd[1]; const r=((state.db.carnesSexta||{})[d]||{})[cn]||{};
+    item=cn; dataFab=d; qtd=r.qtd||''; lines=[_mpLinha(cn, r.temp?(r.temp+'°C'):'')]; }
+  V.item=item; V.lote=(dataFab||'').replace(/-/g,''); V.qtdEmb=qtd; V.horaInicio=hi; V.horaFim=hf; V.mps=lines.join('\n');
+  V.clientes=V.clientes||''; state.rtEdit.data=dataFab||state.today.date;
+  logAudit('puxou rastreabilidade automática', item);
+  toast('✅ Puxei os dados — confira, complete os clientes e salve'); render();
+}
+
 function renderFiscal(){
+  let ass=0, pend=0, sem=0;
+  FISCAL_MAP.forEach(g=>(g.itens||[]).forEach(it=>{ const st=_fiscalStat(it.stat); const a=(state.db.assinaturas||{})[it.sig]; if(a) ass++; else if(st.count>0) pend++; else sem++; }));
   let html='';
   if(state.role==='lorian') html+=_voltar();
-  html+=modoBanner('Termo de Fiscalização BPF');
-  html+=`<div class="card" style="margin-bottom:10px"><div style="font-weight:700;font-size:14px">PetNaturau — Aumigo Naturau Alimentos para Pet Ltda.</div>
-    <div style="font-size:11px;color:var(--text-2);margin-top:3px">Registros de autocontrole (BPF) do estabelecimento. Cada item mostra quantos registros existem, a data do último e se a Responsável Técnica assinou. Toque para ver os registros.</div>
-    <div style="font-size:10px;color:var(--text-3);margin-top:6px">Legenda: <span style="color:#2e7d32;font-weight:700">●</span> assinado pela RT · <span style="color:#e0a93a;font-weight:700">●</span> com registro, sem assinatura · <span style="color:#C0392B;font-weight:700">●</span> sem registro</div></div>`;
+  html+=`<div style="border:1px solid #c9d2db;border-radius:12px;overflow:hidden;margin-bottom:12px">
+    <div style="background:#1f3a5f;color:#fff;padding:14px 16px">
+      <div style="font-size:10px;letter-spacing:1px;opacity:.85">MINISTÉRIO DA AGRICULTURA E PECUÁRIA · DIPOA</div>
+      <div style="font-weight:800;font-size:16px;margin-top:2px;letter-spacing:.3px">TERMO DE FISCALIZAÇÃO — BPF</div>
+      <div style="font-size:11px;opacity:.9;margin-top:2px">Boas Práticas de Fabricação e Autocontroles</div>
+    </div>
+    <div style="padding:12px 16px;background:#fff">
+      <div style="font-size:10px;color:var(--text-3);text-transform:uppercase">Estabelecimento</div>
+      <div style="font-weight:700;font-size:13px">Aumigo Naturau Alimentos para Pet Ltda. <span style="font-weight:400;color:var(--text-2)">· marca PetNaturau</span></div>
+      <div style="display:flex;gap:18px;margin-top:8px;flex-wrap:wrap">
+        <div><div style="font-size:10px;color:var(--text-3);text-transform:uppercase">Responsável Técnica</div><div style="font-size:12px;font-weight:600">Lorian — CRMV-SP 03686/Z</div></div>
+        <div><div style="font-size:10px;color:var(--text-3);text-transform:uppercase">Emitido em</div><div style="font-size:12px;font-weight:600">${fmtD((state.today&&state.today.date)||todayStr())}</div></div>
+      </div>
+    </div>
+  </div>`;
+  html+=`<div style="display:flex;gap:8px;margin-bottom:12px">
+    <div style="flex:1;background:#eaf5ea;border:1px solid #bfe0bf;border-radius:10px;padding:9px;text-align:center"><div style="font-weight:800;font-size:18px;color:#2e7d32">${ass}</div><div style="font-size:10px;color:#2e7d32">assinados</div></div>
+    <div style="flex:1;background:#fbf3e3;border:1px solid #ecd9ad;border-radius:10px;padding:9px;text-align:center"><div style="font-weight:800;font-size:18px;color:#b8860b">${pend}</div><div style="font-size:10px;color:#b8860b">p/ assinar</div></div>
+    <div style="flex:1;background:#fdecea;border:1px solid #f0c2bb;border-radius:10px;padding:9px;text-align:center"><div style="font-weight:800;font-size:18px;color:#C0392B">${sem}</div><div style="font-size:10px;color:#C0392B">sem registro</div></div>
+  </div>`;
+  html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:10px">Módulo I — BPF e autocontroles. Toque em qualquer item para ver os registros e evidências.</div>`;
   FISCAL_MAP.forEach(grp=>{
-    html+=`<div style="font-weight:700;font-size:12px;color:#37474F;background:#eceff1;border-radius:8px;padding:7px 10px;margin:12px 0 6px">${grp.g}</div>`;
+    html+=`<div style="font-weight:700;font-size:12px;color:#1f3a5f;border-left:3px solid #1f3a5f;background:#f2f6fa;padding:7px 10px;margin:14px 0 6px;border-radius:0 6px 6px 0">${grp.g}</div>`;
     if(grp.info) html+=`<div style="font-size:11px;color:var(--text-3);margin:-2px 2px 6px">${grp.info}</div>`;
     (grp.itens||[]).forEach(it=>{
-      const s=_fiscalStat(it.stat); const a=(state.db.assinaturas||{})[it.sig];
-      const dot = a ? '#2e7d32' : (s.count>0 ? '#e0a93a' : '#C0392B');
-      const stTxt = a ? ('Assinado RT · '+fmtD(a.data)) : (s.count>0 ? 'Aguardando assinatura RT' : 'Sem registro');
-      html+=`<button class="pkt-section" style="display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:none;margin-bottom:6px;cursor:pointer" onclick="navigate('${it.go}')">
-        <span style="color:${dot};font-size:14px">●</span>
+      const stt=_fiscalStat(it.stat); const a=(state.db.assinaturas||{})[it.sig];
+      const cor = a ? '#2e7d32' : (stt.count>0 ? '#b8860b' : '#C0392B');
+      const bg = a ? '#eaf5ea' : (stt.count>0 ? '#fbf3e3' : '#fdecea');
+      const stTxt = a ? 'ASSINADO RT' : (stt.count>0 ? 'AGUARDA RT' : 'SEM REGISTRO');
+      html+=`<button class="pkt-section" style="display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:6px;cursor:pointer;padding:11px 12px" onclick="navigate('${it.go}')">
         <div style="flex:1"><div style="font-weight:600;font-size:13px">${it.rot}</div>
-          <div style="font-size:11px;color:var(--text-2)">${s.count} registro(s)${s.last?(' · último '+fmtD(s.last)):''} · <span style="color:${dot};font-weight:700">${stTxt}</span></div></div>
+          <div style="font-size:11px;color:var(--text-2);margin-top:1px">${stt.count} registro(s)${stt.last?(' · último '+fmtD(stt.last)):''}${a?(' · assinado '+fmtD(a.data)):''}</div></div>
+        <span style="font-size:9px;font-weight:800;color:${cor};background:${bg};border:1px solid ${cor};padding:3px 7px;border-radius:12px;white-space:nowrap">${stTxt}</span>
         <i class="fas fa-chevron-right" style="color:var(--text-3)"></i></button>`;
     });
   });
@@ -4178,6 +4249,68 @@ function cancelRTentry(key,id){
   saveData(); render();
 }
 
+/* ============================================================
+   PLANO DE AÇÃO (5W2H) — estilo Checklist Fácil (aditivo)
+   ============================================================ */
+const PRIO_PLANO=[{k:'Urgente',cor:'#C0392B',ic:'fa-circle-exclamation'},{k:'Alta',cor:'#e67e22',ic:'fa-triangle-exclamation'},{k:'Normal',cor:'#7f8c8d',ic:'fa-circle'},{k:'Baixa',cor:'#2980b9',ic:'fa-circle-down'}];
+function _planoStatus(p){ if(p.status==='Concluída') return 'Concluída'; const hoje=(state.today&&state.today.date)||todayStr(); if(p.quando && p.quando<hoje) return 'Vencida'; return p.status||'Aberta'; }
+function setPlano(f,val){ if(!state.planoEdit) state.planoEdit={}; state.planoEdit[f]=val; }
+function novoPlano(){ state.planoEdit={}; navigate('plano_novo'); }
+function novoPlanoDe(origem){ state.planoEdit={origem:origem}; navigate('plano_novo'); }
+function salvarPlano(){ const e=state.planoEdit||{};
+  if(!e.prioridade){ toast('⚠️ Escolha a prioridade'); return; }
+  if(!(e.oque||'').trim()){ toast('⚠️ Preencha "O que será feito"'); return; }
+  if(!e.quando){ toast('⚠️ Informe o prazo (quando)'); return; }
+  if(!state.db.planosAcao) state.db.planosAcao=[];
+  state.db.planosAcao.push(Object.assign({id:'pa'+Date.now(), status:'Aberta', criadoPor:getResp()||'—', criadoEm:new Date().toLocaleString('pt-BR')}, e));
+  logAudit('criou plano de ação', e.oque||''); saveData(); toast('✅ Plano de ação criado'); state.planoEdit=null; navigate('planos');
+}
+function setPlanoStatus(id,status){ const p=(state.db.planosAcao||[]).find(x=>x.id===id); if(!p) return; p.status=status; if(status==='Concluída'){ p.concluidoPor=getResp()||'—'; p.concluidoEm=new Date().toLocaleString('pt-BR'); } logAudit('plano de ação → '+status, p.oque||''); saveData(); render(); }
+function renderPlanoForm(){
+  const e=state.planoEdit||{}; const v=k=>_esc(e[k]);
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('planos')"><i class="fas fa-arrow-left"></i> Voltar</button>`;
+  html+=modoBanner('Plano de ação (5W2H)');
+  if(e.origem) html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:8px;background:#fdf3e3;border:1px solid #ecd9ad;border-radius:8px;padding:7px 10px"><i class="fas fa-link"></i> Origem: <b>${_esc(e.origem)}</b></div>`;
+  html+=`<div class="card">`;
+  html+=`<div class="field" style="margin-bottom:10px"><label>Prioridade *</label><div style="display:flex;gap:6px;flex-wrap:wrap">`+PRIO_PLANO.map(p=>`<button class="btn btn-sm" style="${e.prioridade===p.k?('background:'+p.cor+';color:#fff;border-color:'+p.cor):('border-color:'+p.cor+';color:'+p.cor)}" onclick="setPlano('prioridade','${p.k}');renderPlanoForm()"><i class="fas ${p.ic}"></i> ${p.k}</button>`).join('')+`</div></div>`;
+  const F=(k,label,req,type)=>{ const lab=label+(req?' <span style="color:#C0392B">*</span>':'');
+    if(type==='textarea') return `<div class="field" style="margin-bottom:8px"><label>${lab}</label><textarea rows="2" oninput="setPlano('${k}',this.value)">${v(k)}</textarea></div>`;
+    if(type==='date') return `<div class="field" style="margin-bottom:8px"><label>${lab}</label><input type="date" value="${v(k)}" oninput="setPlano('${k}',this.value)"></div>`;
+    return `<div class="field" style="margin-bottom:8px"><label>${lab}</label><input type="text" value="${v(k)}" oninput="setPlano('${k}',this.value)"></div>`; };
+  html+=F('oque','O que será feito?',true,'textarea');
+  html+=F('porque','Por que será feito?',false,'textarea');
+  html+=F('quando','Quando será feito? (prazo)',true,'date');
+  html+=F('quem','Quem fará?',false,'text');
+  html+=F('onde','Onde será feito?',false,'text');
+  html+=F('como','Como será feito?',false,'textarea');
+  html+=F('quanto','Quanto custará?',false,'text');
+  html+=F('responsavel','Responsável',false,'text');
+  html+=F('obs','Observações',false,'textarea');
+  html+=`<button class="btn btn-primary btn-full" style="margin-top:6px" onclick="salvarPlano()"><i class="fas fa-save"></i> Salvar plano</button></div>`;
+  document.getElementById('content').innerHTML=html;
+}
+function renderPlanos(){
+  const arr=(state.db.planosAcao||[]).slice().sort((a,b)=>(b.criadoEm||'').localeCompare(a.criadoEm||''));
+  const ST=[['Aberta','#2980b9'],['Em andamento','#e67e22'],['Concluída','#2e7d32'],['Vencida','#C0392B']];
+  const cnt={}; arr.forEach(p=>{ const s=_planoStatus(p); cnt[s]=(cnt[s]||0)+1; });
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('menu')"><i class="fas fa-arrow-left"></i> Início</button>`;
+  html+=modoBanner('Planos de ação (5W2H)');
+  html+=`<div style="display:flex;gap:6px;margin-bottom:12px">`+ST.map(([s,c])=>`<div style="flex:1;border:1px solid ${c};border-radius:9px;padding:7px;text-align:center"><div style="font-weight:800;font-size:17px;color:${c}">${cnt[s]||0}</div><div style="font-size:9px;color:${c}">${s}</div></div>`).join('')+`</div>`;
+  html+=`<button class="btn btn-primary btn-full" style="margin-bottom:12px" onclick="novoPlano()"><i class="fas fa-plus"></i> Novo plano de ação</button>`;
+  if(!arr.length) html+=`<div style="font-size:12px;color:var(--text-3)">Nenhum plano de ação ainda.</div>`;
+  html+=arr.map(p=>{ const st=_planoStatus(p); const prio=PRIO_PLANO.find(x=>x.k===p.prioridade)||{cor:'#7f8c8d'};
+    const stc=(ST.find(x=>x[0]===st)||[,'#7f8c8d'])[1];
+    return `<div class="pkt-section">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:9px;font-weight:800;color:${prio.cor};border:1px solid ${prio.cor};border-radius:10px;padding:2px 8px">${p.prioridade||'Normal'}</span><span style="font-size:9px;font-weight:800;color:#fff;background:${stc};border-radius:10px;padding:2px 8px">${st}</span></div>
+      <div style="font-weight:700;font-size:13px;margin-top:6px">${_esc(p.oque)||'—'}</div>
+      <div style="font-size:11px;color:var(--text-2);margin-top:2px">${p.origem?('Origem: '+_esc(p.origem)+' · '):''}${p.responsavel?('Resp.: '+_esc(p.responsavel)+' · '):''}${p.quando?('Prazo: '+fmtD(p.quando)):''}</div>
+      ${(p.quem||p.como)?`<div style="font-size:11px;color:var(--text-3);margin-top:2px">${p.quem?('Quem: '+_esc(p.quem)):''}${(p.quem&&p.como)?' · ':''}${p.como?('Como: '+_esc(p.como)):''}</div>`:''}
+      <div style="display:flex;gap:6px;margin-top:8px">${st!=='Concluída'?`<button class="btn btn-sm" style="flex:1" onclick="setPlanoStatus('${p.id}','Em andamento')">Em andamento</button><button class="btn btn-sm" style="flex:1;border-color:#2e7d32;color:#2e7d32" onclick="setPlanoStatus('${p.id}','Concluída')"><i class="fas fa-check"></i> Concluir</button>`:`<div style="font-size:11px;color:#2e7d32"><i class="fas fa-circle-check"></i> Concluído por ${_esc(p.concluidoPor)||'—'}${p.concluidoEm?(' em '+_esc(p.concluidoEm)):''}</div>`}</div>
+    </div>`;
+  }).join('');
+  document.getElementById('content').innerHTML=html;
+}
+
 function getModo(){
   try{
     const u=new URLSearchParams(location.search).get('modo');
@@ -4207,15 +4340,32 @@ function renderPetiscosGestao(){
   if(!state.petiscosTab) state.petiscosTab='petiscos';
   const tab=state.petiscosTab;
   const items=state.db.petiscosItems?.[tab]||[];
-  let html=`<div class="card-title" style="margin-bottom:12px;font-size:17px;font-family:'Coolvetica','DM Sans',sans-serif">Petiscos — itens & exportação</div>`;
+  let html=`<div class="card-title" style="margin-bottom:10px;font-size:17px;font-family:'Coolvetica','DM Sans',sans-serif">Petiscos — lançar produção</div>`;
+  html+=respBar();
   html+=`<div class="tabs">`+PETISCO_TABS.map(t=>`<button class="tab-btn ${tab===t.key?'active':''}" onclick="setPetiscosTab('${t.key}')"><i class="fas ${t.icon}" style="font-size:11px;margin-right:3px"></i>${t.label}</button>`).join('')+`</div>`;
-  html+=`<button class="gen-btn" style="border-radius:10px;width:100%;margin:2px 0 12px" onclick="gerarPDFpetiscos()"><i class="fas fa-file-export"></i> Exportar PDF do dia (p/ fiscalização)</button>`;
-  if(!items.length){ html+=`<div class="empty"><i class="fas fa-box-open"></i><p>Nenhum item cadastrado em ${PETISCO_TABS.find(t=>t.key===tab).label}</p></div>`; }
-  else { html+=items.map((item,idx)=>{ const comp=PETISCO_COMP[item]||petiscoInfo(item,tab); return `<div class="pkt-section" style="display:flex;justify-content:space-between;align-items:center">
-     <div><div class="pkt-name" style="margin:0">${item}</div><div style="font-size:11px;color:var(--text-2)">${(comp.mp&&comp.mp.join(' + '))||''}</div></div>
-     <div style="white-space:nowrap"><button class="btn btn-icon btn-sm" style="border-color:var(--amber);color:var(--amber)" onclick="editPetiscoItem('${tab}',${idx})"><i class="fas fa-pen"></i></button>
-     <button class="btn btn-icon btn-sm btn-danger" onclick="deletePetiscoItem('${tab}',${idx})"><i class="fas fa-trash-alt"></i></button></div>
-   </div>`; }).join(''); }
+  html+=`<button class="gen-btn" style="border-radius:10px;width:100%;margin:2px 0 10px" onclick="gerarPDFpetiscos()"><i class="fas fa-file-export"></i> Exportar PDF do dia (p/ fiscalização)</button>`;
+  html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Escolha a <b>data</b>, informe a <b>quantidade</b> (nº de embalagens) e a <b>gramatura</b> de cada produto e toque em <b>Registrar</b>. Vai pro histórico de produção — não apaga o que já existe.</div>`;
+  if(!items.length){ html+=`<div class="empty"><i class="fas fa-box-open"></i><p>Nenhum item em ${PETISCO_TABS.find(t=>t.key===tab).label}. Adicione abaixo.</p></div>`; }
+  else html+=items.map((item,idx)=>{
+     const comp=PETISCO_COMP[item]||petiscoInfo(item,tab);
+     const t=(state.petiscosToday&&state.petiscosToday[tab]&&state.petiscosToday[tab][idx])||{};
+     const date0=t.date||state.today.date;
+     const saved=(state.db.petiscosHistory||[]).find(p=>p.item===item&&p.category===tab&&p.date===date0)||{};
+     const g=k=>(t[k]!==undefined?t[k]:(saved[k]!==undefined?saved[k]:''));
+     const unid=comp.unid||'g';
+     const emb=parseInt(g('emb'))||0; const pe=parseFloat(String(g('pesoEmb')||comp.pesoEmb||'').replace(',','.'))||0;
+     const kg=(emb&&pe)?((emb*pe/1000).toFixed(2)):'';
+     const done=!!saved.id;
+     return `<div class="pkt-section">
+       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div><div class="pkt-name" style="margin:0">${item}${done?' <span style=\"color:#2e7d32;font-size:11px\">✓ lançado</span>':''}</div><div style="font-size:11px;color:var(--text-2)">${(comp.mp&&comp.mp.join(' + '))||''}</div></div>
+         <div style="white-space:nowrap"><button class="btn btn-icon btn-sm" style="border-color:var(--amber);color:var(--amber)" onclick="editPetiscoItem('${tab}',${idx})"><i class="fas fa-pen"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="deletePetiscoItem('${tab}',${idx})"><i class="fas fa-trash-alt"></i></button></div></div>
+       <div class="row2"><div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${date0}" oninput="setPetiscoField('${tab}',${idx},'date',this.value)"></div>
+         <div class="field" style="margin-bottom:0"><label>Quantidade (nº emb.)</label><input type="number" min="0" step="1" placeholder="Ex: 30" value="${_esc(g('emb'))}" oninput="setPetiscoField('${tab}',${idx},'emb',this.value)"></div></div>
+       <div class="row2" style="margin-top:8px"><div class="field" style="margin-bottom:0"><label>Gramatura (${unid})</label><input type="number" min="0" step="1" placeholder="${comp.pesoEmb||'Ex: 100'}" value="${_esc(g('pesoEmb')||comp.pesoEmb||'')}" oninput="setPetiscoField('${tab}',${idx},'pesoEmb',this.value)"></div>
+         <div class="field" style="margin-bottom:0"><label>Total produzido</label><input type="text" value="${kg?(kg+' kg'):''}" readonly style="background:var(--bg-2)"></div></div>
+       <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="savePetiscoEntry('${tab}',${idx})"><i class="fas fa-save"></i> Registrar${done?' (atualizar)':''}</button>
+     </div>`;
+  }).join('');
   html+=`<div class="card" style="margin-top:14px"><div class="card-header"><span class="card-title">+ Adicionar novo item</span></div><div class="field" style="margin-bottom:10px"><input type="text" id="new-petisco-name" placeholder="Nome do item (ex: Petisco de Carneiro)"></div><button class="btn btn-primary btn-full" onclick="addPetiscoItem('${tab}')"><i class="fas fa-plus"></i> Adicionar</button></div>`;
   document.getElementById('content').innerHTML=html;
 }
@@ -4391,7 +4541,7 @@ function savePetiscoEntry(tab, idx){
     responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR')
   });
   saveData();
-  toast(`✅ ${item} registrado (${date.split('-').reverse().join('/')})`);
+  logAudit('produção de petisco: '+item, date+' · '+emb+' x '+pesoEmb+'g'); toast(`✅ ${item} registrado (${date.split('-').reverse().join('/')})`);
   if(state.petiscosToday?.[tab]) delete state.petiscosToday[tab][idx];
   renderPetiscos();
 }
@@ -4683,7 +4833,7 @@ function gerarPDFcarnes(date){
 function renderRelatorio(){
   if(!state.relPeriodo) state.relPeriodo={de:todayStr(),ate:todayStr()};
   const html=`<div class="card-title" style="margin-bottom:14px;font-family:'Coolvetica','DM Sans',sans-serif;font-size:18px">Relatório de Produção</div>
-    <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm" style="flex:1" onclick="navigate('auditoria')"><i class="fas fa-list-check"></i> Auditoria</button><button class="btn btn-sm" style="flex:1" onclick="baixarBackup()"><i class="fas fa-download"></i> Backup</button></div>
+    <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm" style="flex:1" onclick="navigate('planos')"><i class="fas fa-clipboard-list"></i> Planos</button><button class="btn btn-sm" style="flex:1" onclick="navigate('auditoria')"><i class="fas fa-list-check"></i> Auditoria</button><button class="btn btn-sm" style="flex:1" onclick="baixarBackup()"><i class="fas fa-download"></i> Backup</button></div>
     <div class="card">
       <div class="card-header"><span class="card-title"><i class="fas fa-calendar-alt"></i> Selecione o período</span></div>
       <div class="row2">
