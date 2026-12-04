@@ -4349,27 +4349,28 @@ function renderPetiscosGestao(){
   html+=respBar();
   html+=`<div class="tabs">`+PETISCO_TABS.map(t=>`<button class="tab-btn ${tab===t.key?'active':''}" onclick="setPetiscosTab('${t.key}')"><i class="fas ${t.icon}" style="font-size:11px;margin-right:3px"></i>${t.label}</button>`).join('')+`</div>`;
   html+=`<button class="gen-btn" style="border-radius:10px;width:100%;margin:2px 0 10px" onclick="gerarPDFpetiscos()"><i class="fas fa-file-export"></i> Exportar PDF do dia (p/ fiscalização)</button>`;
-  html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Escolha a <b>data</b>, informe a <b>quantidade</b> (nº de embalagens) e o <b>peso de cada embalagem</b> e toque em <b>Registrar</b>. O <b>total produzido (kg)</b> é calculado sozinho. Vai pro histórico — não apaga o que já existe.</div>`;
+  html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Cada toque em <b>Registrar</b> salva <b>um lançamento</b>. Dá pra lançar vários no mesmo dia (ex.: 15×200g, depois 30×70g, depois 2×20g) — o app <b>guarda todos e soma</b>. O total do lançamento é calculado sozinho.</div>`;
   if(!items.length){ html+=`<div class="empty"><i class="fas fa-box-open"></i><p>Nenhum item em ${PETISCO_TABS.find(t=>t.key===tab).label}. Adicione abaixo.</p></div>`; }
   else html+=items.map((item,idx)=>{
      const comp=PETISCO_COMP[item]||petiscoInfo(item,tab);
      const t=(state.petiscosToday&&state.petiscosToday[tab]&&state.petiscosToday[tab][idx])||{};
      const date0=t.date||state.today.date;
-     const saved=(state.db.petiscosHistory||[]).find(p=>p.item===item&&p.category===tab&&p.date===date0)||{};
-     const g=k=>(t[k]!==undefined?t[k]:(saved[k]!==undefined?saved[k]:''));
+     const g=k=>(t[k]!==undefined?t[k]:'');
      const unid=comp.unid||'g';
-     const emb=parseInt(g('emb'))||0; const pe=parseFloat(String(g('pesoEmb')||comp.pesoEmb||'').replace(',','.'))||0;
+     const emb=parseInt(g('emb'))||0; const pe=parseFloat(String(g('pesoEmb')||'').replace(',','.'))||0;
      const kg=(emb&&pe)?((emb*pe/1000).toFixed(2)):'';
-     const done=!!saved.id;
+     const lanc=(state.db.petiscosHistory||[]).filter(p=>p.item===item&&p.category===tab&&p.date===date0);
+     const totDia=lanc.reduce((a,p)=>a+(Number(p.kg)||0),0);
      return `<div class="pkt-section">
-       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div><div class="pkt-name" style="margin:0">${item}${done?' <span style=\"color:#2e7d32;font-size:11px\">✓ lançado</span>':''}</div><div style="font-size:11px;color:var(--text-2)">${(comp.mp&&comp.mp.join(' + '))||''}</div></div>
+       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div><div class="pkt-name" style="margin:0">${item}${lanc.length?` <span style=\"color:#2e7d32;font-size:11px\">✓ ${lanc.length} lanç.</span>`:''}</div><div style="font-size:11px;color:var(--text-2)">${(comp.mp&&comp.mp.join(' + '))||''}</div></div>
          <div style="white-space:nowrap"><button class="btn btn-icon btn-sm" style="border-color:var(--amber);color:var(--amber)" onclick="editPetiscoItem('${tab}',${idx})"><i class="fas fa-pen"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="deletePetiscoItem('${tab}',${idx})"><i class="fas fa-trash-alt"></i></button></div></div>
        <div class="row2"><div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${date0}" oninput="setPetiscoField('${tab}',${idx},'date',this.value)"></div>
          <div class="field" style="margin-bottom:0"><label>Quantidade (nº emb.)</label><input id="pet-emb-${tab}-${idx}" type="number" min="0" step="1" placeholder="Ex: 30" value="${_esc(g('emb'))}" oninput="setPetiscoField('${tab}',${idx},'emb',this.value);_updPetTotal('${tab}',${idx})"></div></div>
-       <div class="row2" style="margin-top:8px"><div class="field" style="margin-bottom:0"><label>Peso por embalagem (${unid})</label><input id="pet-peso-${tab}-${idx}" type="number" min="0" step="1" placeholder="${comp.pesoEmb||'Ex: 100'}" value="${_esc(g('pesoEmb')||comp.pesoEmb||'')}" oninput="setPetiscoField('${tab}',${idx},'pesoEmb',this.value);_updPetTotal('${tab}',${idx})"></div>
-         <div class="field" style="margin-bottom:0"><label>Total produzido (kg)</label><input id="pet-total-${tab}-${idx}" type="text" value="${kg?(kg+' kg'):''}" readonly style="background:var(--bg-2);font-weight:700"></div></div>
-       <div style="font-size:10px;color:var(--text-3);margin-top:4px">Peso de <b>cada</b> embalagem (ex.: 100 ${unid}). O total (kg) é <b>quantidade × peso</b>, calculado automaticamente — são coisas diferentes.</div>
-       <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="savePetiscoEntry('${tab}',${idx})"><i class="fas fa-save"></i> Registrar${done?' (atualizar)':''}</button>
+       <div class="row2" style="margin-top:8px"><div class="field" style="margin-bottom:0"><label>Peso por embalagem (${unid})</label><input id="pet-peso-${tab}-${idx}" type="number" min="0" step="1" placeholder="${comp.pesoEmb||'Ex: 100'}" value="${_esc(g('pesoEmb'))}" oninput="setPetiscoField('${tab}',${idx},'pesoEmb',this.value);_updPetTotal('${tab}',${idx})"></div>
+         <div class="field" style="margin-bottom:0"><label>Total deste lançamento (kg)</label><input id="pet-total-${tab}-${idx}" type="text" value="${kg?(kg+' kg'):''}" readonly style="background:var(--bg-2);font-weight:700"></div></div>
+       <div style="font-size:10px;color:var(--text-3);margin-top:4px">Um lançamento por vez (ex.: 15×200${unid}). Pode registrar vários no mesmo dia — tudo é somado.</div>
+       <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="savePetiscoEntry('${tab}',${idx})"><i class="fas fa-plus"></i> Registrar lançamento</button>
+       ${lanc.length?`<div style="margin-top:8px;border-top:1px dashed var(--border);padding-top:6px"><div style="font-size:11px;font-weight:700;color:var(--text-2);margin-bottom:2px">Lançamentos de ${date0.split('-').reverse().join('/')}:</div>`+lanc.map(p=>`<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)"><span>${p.emb||'?'} × ${p.pesoEmb||'?'}${unid} = <b>${(Number(p.kg)||0).toFixed(2)} kg</b>${p.responsavel?` <span style=\"font-size:10px;color:var(--text-3)\">(${_esc(p.responsavel)})</span>`:''}</span><button class="btn btn-icon btn-sm btn-danger" style="padding:1px 7px" onclick="delPetiscoEntry('${p.id}')"><i class="fas fa-times"></i></button></div>`).join('')+`<div style="text-align:right;font-weight:800;font-size:12px;margin-top:4px;color:#2e7d32">Total do dia: ${totDia.toFixed(2)} kg</div></div>`:''}
      </div>`;
   }).join('');
   html+=`<div class="card" style="margin-top:14px"><div class="card-header"><span class="card-title">+ Adicionar novo item</span></div><div class="field" style="margin-bottom:10px"><input type="text" id="new-petisco-name" placeholder="Nome do item (ex: Petisco de Carneiro)"></div><button class="btn btn-primary btn-full" onclick="addPetiscoItem('${tab}')"><i class="fas fa-plus"></i> Adicionar</button></div>`;
@@ -4448,7 +4449,6 @@ function savePetiscoSel(){
   const kg=+(emb*pesoEmb/1000).toFixed(3);
   const mpCruaKg=parseFloat(String(e.mpCruaKg||'').toString().replace(',','.'))||0;
   if(!state.db.petiscosHistory) state.db.petiscosHistory=[];
-  state.db.petiscosHistory=state.db.petiscosHistory.filter(p=>!(p.item===item&&p.date===date));
   state.db.petiscosHistory.push({ id:'p'+Date.now()+Math.random().toString(36).slice(2,6),
     category, item, date, emb, pesoEmb, kg, mpCruaKg,
     entrada:e.entrada||'', saida:e.saida||'', tempEnt:e.tempEnt||'', tempSai:e.tempSai||'', aw:e.aw||'',
@@ -4529,8 +4529,7 @@ function savePetiscoEntry(tab, idx){
   if(!item){ toast('⚠️ Nenhum item'); return; }
   const comp=PETISCO_COMP[item]||petiscoInfo(item,tab);
   const t=state.petiscosToday?.[tab]?.[idx]||{};
-  const saved=(state.db.petiscosHistory||[]).find(p=>p.item===item&&p.category===tab&&p.date===(t.date||state.today.date))||{};
-  const g=k=> (t[k]!==undefined?t[k]:(saved[k]!==undefined?saved[k]:''));
+  const g=k=> (t[k]!==undefined?t[k]:'');
   const date=g('date')||state.today.date;
   const emb=parseInt(g('emb'))||0;
   const pesoEmb=parseFloat(String(g('pesoEmb')||comp.pesoEmb||'').toString().replace(',','.'))||0;
@@ -4538,7 +4537,6 @@ function savePetiscoEntry(tab, idx){
   const kg=+(emb*pesoEmb/1000).toFixed(3);
   const mpCruaKg=parseFloat(String(g('mpCruaKg')||'').toString().replace(',','.'))||0;
   if(!state.db.petiscosHistory) state.db.petiscosHistory=[];
-  state.db.petiscosHistory=state.db.petiscosHistory.filter(p=>!(p.item===item&&p.date===date&&p.category===tab));
   state.db.petiscosHistory.push({
     id:'p'+Date.now()+Math.random().toString(36).slice(2,6),
     category:tab, item, date, emb, pesoEmb, kg, mpCruaKg,
@@ -4548,10 +4546,12 @@ function savePetiscoEntry(tab, idx){
   });
   saveData();
   logAudit('produção de petisco: '+item, date+' · '+emb+' x '+pesoEmb+'g'); toast(`✅ ${item} registrado (${date.split('-').reverse().join('/')})`);
-  if(state.petiscosToday?.[tab]) delete state.petiscosToday[tab][idx];
+  if(!state.petiscosToday[tab]) state.petiscosToday[tab]={};
+  state.petiscosToday[tab][idx]={date:date};
   renderPetiscos();
 }
 
+function delPetiscoEntry(id){ if(!confirm('Excluir este lançamento?')) return; const p=(state.db.petiscosHistory||[]).find(x=>x.id===id); logAudit('excluiu lançamento de petisco', p?(p.item+' '+(p.emb||'')+'x'+(p.pesoEmb||'')+'g'):id); state.db.petiscosHistory=(state.db.petiscosHistory||[]).filter(x=>x.id!==id); saveData(); render(); }
 function addPetiscoItem(tab){
   const name=document.getElementById('new-petisco-name')?.value.trim();
   if(!name){toast('⚠️ Informe o nome do item');return;}
