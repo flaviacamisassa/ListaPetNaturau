@@ -504,6 +504,7 @@ function render() {
     if (state.page==='manutencao') return renderManutencao();
     if (state.page==='pragas') return renderPragas();
     if (state.page==='inventario') return renderInventario();
+    if (state.page==='estoque_emb') return renderEstoqueEmb();
     return renderRenataMenu();
   }
   if (state.role==='lorian'){
@@ -513,6 +514,7 @@ function render() {
     if(p==='auditoria') return renderAuditLog();
     if(p.indexOf('mon_')===0) return renderMonitor(p.slice(4));
     if(p.indexOf('rt_')===0) return renderRT(p.slice(3));
+    if(p==='estoque_emb') return renderEstoqueEmb();
     return renderFlaviaMenu();
   }
   if (state.role==='fiscal'){
@@ -523,6 +525,7 @@ function render() {
   }
   if (state.page==='config') return renderConfig();
   if (state.page==='auditoria') return renderAuditLog();
+  if (state.page==='estoque_emb') return renderEstoqueEmb();
   if (state.page==='recebimento') return renderRecebimento();
   if (state.page==='receitas') return renderReceitas();
   if (state.page==='petiscos') return renderPetiscos();
@@ -3250,8 +3253,9 @@ function renderRecebimento(){
   const sel=(k,val)=>v(k)===val?' selected':'';
   const opts15=`<option value=""></option>`+[1,2,3,4,5].map(n=>`<option value="${n}">${n}</option>`).join('');
   const condSel=k=>`<select onchange="setRecebEdit('${k}',this.value)"><option value=""></option>`+[1,2,3,4,5].map(n=>`<option value="${n}"${sel(k,String(n))}>${n}</option>`).join('')+`</select>`;
-  const dopts=mpSugestoes().map(n=>`<option value="${n.replace(/"/g,'&quot;')}">`).join('');
+  const dopts=(tipo==='emb'?INV_EMBALAGENS.concat(INV_ETIQUETAS):mpSugestoes()).map(n=>`<option value="${n.replace(/"/g,'&quot;')}">`).join('');
   let html=`<div class="card-title" style="margin-bottom:12px;font-size:17px;font-family:'Coolvetica','DM Sans',sans-serif">Recebimento (RE001/POP1)</div>`;
+  html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#f3e8fb;color:#6a1b9a;border-color:#d9b8ec;font-weight:700" onclick="navigate('estoque_emb')"><i class="fas fa-box-open"></i> Ver estoque de embalagens / etiquetas</button>`;
   html+=`<div class="card">
     <div class="field" style="margin-bottom:10px"><label>Tipo de recebimento</label>
       <div style="display:flex;gap:8px">
@@ -3335,6 +3339,143 @@ function delReceb(id){
   state.db.recebimentos=(state.db.recebimentos||[]).filter(r=>r.id!==id);
   saveData(); render();
 }
+// ════════ ESTOQUE AUTOMÁTICO DE EMBALAGENS E ETIQUETAS (ficha de materiais) ════════
+// Saldo = contagem do inventário (Renata) + entradas (recebimento tipo Embalagem)
+//         − saídas calculadas pela produção (comida + petiscos/mastigáveis/caldos).
+// Ficha ditada pela Flávia — alguns nomes/tamanhos ainda em confirmação.
+const EMB_LEADTIME={
+  'Etiqueta 9x11 colorida (dieta comercial)':'Printi ~10 dias',
+  'Búrguer frango 560g':'sob encomenda ~30 dias',
+  'Búrguer boi 560g':'sob encomenda ~30 dias',
+  'Lacre de indução metálica':'sob encomenda ~30 dias',
+  'Pote caldo 100g':'Pires ~30 dias'
+};
+function _snorm(s){ return (s||'').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim(); }
+function _numBR(v){ if(v==null) return 0; var n=parseFloat((''+v).replace(/\./g,'').replace(',','.')); return isNaN(n)?0:n; }
+function _fmtQ(n){ n=Math.round((n||0)*100)/100; return (''+n).replace('.',','); }
+// ── ficha de materiais da COMIDA (por porção) ──
+function _bomComidaPorcao(recipe, gramas){
+  const out=[]; const nome=_snorm(recipe&&recipe.name); const comercial=(recipe&&recipe.type==='comercial');
+  const isBurger=/burger|burguer|burguer/.test(nome);
+  if(isBurger){ out.push({item:(/boi/.test(nome)?'Búrguer boi 560g':'Búrguer frango 560g'), qtd:1}); }
+  else { out.push({item:(gramas<=400?'Embalagem comida 15x20 (200g)':'Embalagem comida 16x21 (500g)'), qtd:1}); }
+  out.push({item:'Etiqueta 10x15 adesiva', qtd:1});
+  if(comercial) out.push({item:'Etiqueta 9x11 colorida (dieta comercial)', qtd:1});
+  return out;
+}
+// percorre uma produção de comida (hist.selected) → lista de porções {recipe,g,qtd}
+function _porcoesDeSelected(sel){
+  const ps=[];
+  Object.values(sel||{}).forEach(s=>{ const r=s.recipe; if(!r) return;
+    if(r.type==='personalizada'){ const un=(s.unidades!==undefined?s.unidades:(r.defQty||30))||0; if(un>0) ps.push({recipe:r,g:(r.pktG||0),qtd:un}); }
+    else { if(s.p200) ps.push({recipe:r,g:200,qtd:s.p200}); if(s.p500) ps.push({recipe:r,g:500,qtd:s.p500}); (s.customs||[]).forEach(c=>{ if(c.qty>0) ps.push({recipe:r,g:(c.g||0),qtd:c.qty}); }); }
+  });
+  return ps;
+}
+// ── ficha de PETISCO / MASTIGÁVEL / CALDO (por lançamento) ──
+function _bomPetisco(entry){
+  const info=(typeof petiscoInfo==='function'?petiscoInfo(entry.item,entry.category):null)||{};
+  const grupo=info.grupo||'petisco';
+  const pesoEmb=parseFloat(entry.pesoEmb||info.pesoEmb||0)||0;
+  const n=parseFloat(entry.emb||0)||0; const out=[];
+  if(n<=0) return out;
+  if(grupo==='caldo'){ const cem=(pesoEmb>0&&pesoEmb<=150);
+    out.push({item:(cem?'Pote caldo 100g':'Pote 500g (com tampa)'),qtd:n});
+    out.push({item:(cem?'Rótulo caldo 100g':'Rótulo caldo 500g'),qtd:n});
+    out.push({item:'Colher dosadora',qtd:n});
+    if(cem) out.push({item:'Lacre de indução metálica',qtd:n});
+  } else { const grande=(pesoEmb>150);
+    out.push({item:(grande?'Embalagem petisco 200g (grande)':'Embalagem petisco 70g (pequena)'),qtd:n});
+    out.push({item:'Etiqueta de verso 9x5 adesiva',qtd:n});
+    out.push({item:'Etiqueta frontal gráfica',qtd:n});
+  }
+  return out;
+}
+function _baseInvDate(){
+  const inv=state.db.inventario||{};
+  const ds=Object.keys(inv).filter(d=>{ const r=inv[d]||{}; return (r.embalagens&&Object.keys(r.embalagens).length)||(r.etiquetas&&Object.keys(r.etiquetas).length); }).sort();
+  return ds[ds.length-1]||'';
+}
+function _matchItem(produto, keys){ const p=_snorm(produto); if(!p) return null; let best=null;
+  keys.forEach(k=>{ if(_snorm(k)===p) best=k; }); if(best) return best;
+  keys.forEach(k=>{ const kn=_snorm(k); if(!best&&(kn.includes(p)||p.includes(kn))) best=k; }); return best; }
+function setEstoqueMin(item,v){ if(!state.db.config) state.db.config={}; if(!state.db.config.estoqueMin) state.db.config.estoqueMin={}; state.db.config.estoqueMin[item]=v; saveData(); }
+// ── motor ──
+function computeEstoqueEmb(){
+  const baseDate=_baseInvDate(); const inv=(state.db.inventario||{})[baseDate]||{};
+  const itens={}; const grupoDe=it=>/etiqueta|rotulo|rótulo/i.test(it)?'etiquetas':'embalagens';
+  const ensure=(it,grupo)=>{ if(!itens[it]) itens[it]={item:it,base:0,ent:0,sai:0,grupo:grupo||grupoDe(it)}; return itens[it]; };
+  INV_EMBALAGENS.forEach(it=>ensure(it,'embalagens')); INV_ETIQUETAS.forEach(it=>ensure(it,'etiquetas'));
+  ['embalagens','etiquetas'].forEach(g=>{ const rec=inv[g]||{}; Object.keys(rec).forEach(it=>{ if(it==='__fotos') return; ensure(it,g).base=_numBR(rec[it]); }); });
+  const keys=Object.keys(itens);
+  (state.db.recebimentos||[]).forEach(r=>{ if(r.tipo!=='emb') return; if(baseDate&&(r.data||'')<=baseDate) return; const it=_matchItem(r.produto,keys); if(!it) return; itens[it].ent+=_numBR(r.quantidade||r.saldo); });
+  (state.db.history||[]).forEach(h=>{ if(baseDate&&(h.date||'')<=baseDate) return; _porcoesDeSelected(h.selected).forEach(p=>{ _bomComidaPorcao(p.recipe,p.g).forEach(b=>{ ensure(b.item).sai+=b.qtd*p.qtd; }); }); });
+  (state.db.petiscosHistory||[]).forEach(p=>{ if(baseDate&&(p.date||'')<=baseDate) return; _bomPetisco(p).forEach(b=>{ ensure(b.item).sai+=b.qtd; }); });
+  const mins=(state.db.config&&state.db.config.estoqueMin)||{};
+  Object.values(itens).forEach(e=>{ e.saldo=e.base+e.ent-e.sai; e.min=_numBR(mins[e.item]); e.ativo=!!(e.base||e.ent||e.sai||e.min); e.alerta=(e.saldo<0)||(e.ativo&&e.saldo<=e.min); e.baixo=!e.alerta&&e.min>0&&e.saldo<=e.min*2; });
+  return {baseDate, itens};
+}
+function _fichaMateriaisHTML(){
+  return `<details style="margin-top:16px;border:1px solid var(--border);border-radius:10px;padding:8px 12px">
+    <summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--green-dark)">📋 Confira a ficha de materiais (com a Flavinha)</summary>
+    <div style="font-size:12px;color:var(--text-2);line-height:1.8;margin-top:8px">
+      <b>Comida até 400g:</b> Embalagem 15x20 + Etiqueta 10x15 adesiva<br>
+      <b>Comida ≥ 401g:</b> Embalagem 16x21 + Etiqueta 10x15 adesiva<br>
+      <b>Dieta comercial (não personalizada):</b> + Etiqueta 9x11 colorida<br>
+      <b>Búrguer:</b> Embalagem búrguer 560g (frango/boi) + Etiqueta 10x15 + 9x11<br>
+      <b>Petisco/mastigável pequeno (≤ 150g):</b> Embalagem petisco pequena (24x16) + Etiqueta verso 9x5 + Etiqueta frontal gráfica<br>
+      <b>Petisco/mastigável grande (> 150g):</b> Embalagem petisco grande (32x22) + Etiqueta verso 9x5 + Etiqueta frontal gráfica<br>
+      <b>Caldo pote 100g:</b> Pote 100g + Rótulo 100g + Lacre metálico + Colher dosadora<br>
+      <b>Caldo pote 500g:</b> Pote 500g + Rótulo 500g + Colher dosadora<br>
+      <span style="color:var(--text-3);font-size:11px">* Pequeno/grande é definido pelo peso por embalagem do lançamento (≤ 150 g = pequeno). A gente ajusta se precisar.</span>
+    </div>
+  </details>`;
+}
+function renderEstoqueEmb(){
+  const {baseDate, itens}=computeEstoqueEmb();
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('menu')"><i class="fas fa-arrow-left"></i> Início</button>`;
+  html+=`<div class="card-title" style="margin-bottom:6px;font-size:17px;font-family:'Coolvetica','DM Sans',sans-serif">📦 Estoque de embalagens e etiquetas</div>`;
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Saldo = contagem do inventário da Renata ${baseDate?('(<b>'+baseDate.split('-').reverse().join('/')+'</b>)'):'<b>(ainda sem contagem)</b>'} + entradas do recebimento − saídas da produção.</div>`;
+  if(!baseDate) html+=`<div style="background:#FFF8E1;border:1.5px solid #F9A825;border-radius:10px;padding:10px 12px;font-size:12px;color:#795548;margin-bottom:10px"><i class="fas fa-triangle-exclamation" style="color:#F57F17"></i> A Renata ainda não contou embalagens/etiquetas no inventário. Até lá, mostro só entradas − saídas (pode ficar negativo).</div>`;
+  const ruptura=Object.values(itens).filter(e=>e.alerta);
+  if(ruptura.length){
+    html+=`<div style="background:#FDECEA;border:1.5px solid #E74C3C;border-radius:10px;padding:10px 12px;margin-bottom:12px">
+      <div style="font-weight:700;color:#C0392B;font-size:13px;margin-bottom:4px"><i class="fas fa-bell"></i> Pedir mais (${ruptura.length})</div>
+      <div style="font-size:12px;color:#922B21;line-height:1.7">${ruptura.map(e=>`${e.item}: <b>${_fmtQ(e.saldo)}</b>${EMB_LEADTIME[e.item]?` <span style="color:#7d6608">(${EMB_LEADTIME[e.item]})</span>`:''}`).join('<br>')}</div>
+    </div>`;
+  }
+  [['embalagens','Embalagens'],['etiquetas','Etiquetas']].forEach(pair=>{
+    const g=pair[0], label=pair[1];
+    const its=Object.values(itens).filter(e=>e.grupo===g).sort((a,b)=>a.item.localeCompare(b.item,'pt'));
+    html+=`<div style="font-weight:700;margin:14px 2px 6px;color:var(--text-2);text-transform:uppercase;font-size:11px;letter-spacing:.5px">${label}</div>`;
+    html+=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:470px">
+      <thead><tr style="background:var(--green-light)">
+        <th style="text-align:left;padding:6px;border:1px solid var(--border)">Item</th>
+        <th style="padding:6px;border:1px solid var(--border);width:66px">Saldo</th>
+        <th style="padding:6px;border:1px solid var(--border);width:52px">Base</th>
+        <th style="padding:6px;border:1px solid var(--border);width:50px">+Ent</th>
+        <th style="padding:6px;border:1px solid var(--border);width:50px">−Saí</th>
+        <th style="padding:6px;border:1px solid var(--border);width:60px">Mín.</th>
+      </tr></thead><tbody>`;
+    its.forEach(e=>{
+      const alerta=e.alerta; const baixo=e.baixo;
+      const cor=alerta?'#C0392B':(baixo?'#B9770E':'var(--text)'); const bg=alerta?'#FDECEA':(baixo?'#FEF9E7':'transparent');
+      const itEsc=e.item.replace(/'/g,"\\'");
+      html+=`<tr style="background:${bg}">
+        <td style="padding:5px 6px;border:1px solid var(--border)">${e.item}${EMB_LEADTIME[e.item]?`<div style="font-size:9px;color:#7d6608">⏱ ${EMB_LEADTIME[e.item]}</div>`:''}</td>
+        <td style="text-align:center;border:1px solid var(--border);font-weight:700;color:${cor}">${_fmtQ(e.saldo)}${alerta?' ⚠️':''}</td>
+        <td style="text-align:center;border:1px solid var(--border)">${_fmtQ(e.base)}</td>
+        <td style="text-align:center;border:1px solid var(--border);color:#1e8449">${e.ent?('+'+_fmtQ(e.ent)):'—'}</td>
+        <td style="text-align:center;border:1px solid var(--border);color:#c0392b">${e.sai?('−'+_fmtQ(e.sai)):'—'}</td>
+        <td style="text-align:center;border:1px solid var(--border)"><input type="number" value="${e.min||''}" placeholder="0" onchange="setEstoqueMin('${itEsc}',this.value)" style="width:48px;text-align:center;border:1px solid var(--border);border-radius:4px;padding:3px;font-size:11px"></td>
+      </tr>`;
+    });
+    html+=`</tbody></table></div>`;
+  });
+  html+=_fichaMateriaisHTML();
+  document.getElementById('content').innerHTML=html;
+}
+
 // ════════ MÓDULOS DO APP DA RENATA (registros MAPA) ════════
 const HIGIENIZACAO_GRUPOS=[
   {area:'Área de produção — A cada uso (mais frequente)', itens:['Bancadas','Pias e cubas','Utensílios','Placas de polietileno','Pisos e ralos','Parede da pia','Lixeiras','Fogão 1','Fogão 2','Balança 1','Balança 2','Balança 3']},
@@ -3375,6 +3516,7 @@ function renderRenataMenu(){
   html+=card('agua','fa-droplet','Análise de água','RE001/POP4','Mensal','#2980b9');
   html+=card('manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Mensal / quebra','#607d8b');
   html+=card('inventario','fa-boxes-stacked','Inventário','RE/POP1','Toda sexta','#d35400');
+  html+=card('estoque_emb','fa-box-open','Estoque de embalagens/etiquetas','RE/POP1','Automático','#8e44ad');
   document.getElementById('content').innerHTML=html;
 }
 function _voltar(){ return `<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('menu')"><i class="fas fa-arrow-left"></i> Início</button>`; }
@@ -3601,8 +3743,8 @@ function renderPragas(){
 const INV_CARNES=['Acém bovino','Músculo bovino','Patinho bovino','Lagarto bovino','Lombo bovino','Coração bovino','Fígado bovino','Língua bovina','Filé bovino','Carne bovina moída','Mocotó bovino','Pulmão bovino','Traqueia bovina','Tendão bovino','Bucho bovino','Peito de frango','Sobrecoxa de frango','Coração de frango','Fígado de frango','Moela de frango','Pé de frango','Pernil suíno','Lombo suíno','Pulmão suíno','Orelha suína','Mocotó suíno','Pé de porco','Peito de pato','Moela de pato','Fígado de pato','Pé de pato','Peito de peru','Tilápia','Lambari','Ovo'];
 const INV_LIMPEZA=['Detergente','Cloro','Esponja','Papel toalha','Perflex'];
 const INV_SECOS=['Arroz branco','Arroz integral','Aveia','Azeite extra virgem','Banha suína','Cenoura','Cúrcuma','Food Dog Baixo Fósforo','Food Dog Basic','Food Dog Fit Fibras','Food Dog Zero Proteína','Nutroplus Manutenção','Óleo de coco','Óleo de girassol','Óleo de soja','Pimenta preta','Quimtia Premix','Sal'];
-const INV_EMBALAGENS=['Búrguer frango 560g','Búrguer boi 560g','Pote 250g (com tampa)','Pote 500g (com tampa)','Tampa laminada de pote','Embalagem comida 15x20 (200g)','Embalagem comida 16x21 (500g)','Embalagem petisco 70g (pequena)','Embalagem petisco 200g (grande)','Sacola verde','Sacola branca','Sílica (gel)','Sachê metalizado (caldo de ossos)'];
-const INV_ETIQUETAS=['Comida de boi','Comida de frango','Comida de frango crua','Comida de porco','Comida de pato','Comida de peru','Comida crua sem ossos de boi','Caldo de ossos bovino 100g','Caldo de ossos bovino 500g','Caldo de ossos frango 100g','Caldo de ossos frango 500g','Caldo de ossos pato 100g','Caldo de ossos pato 500g','Caldo de ossos porco 100g','Caldo de ossos porco 500g','Casco bovino 30g','Casco P','Casco G','Coração bovino','Fígado bovino','Filé bovino','Lambari','Moela de frango','Moela de pato','Petisco de pato','Etiqueta branca pequena','Etiqueta branca grande'];
+const INV_EMBALAGENS=['Búrguer frango 560g','Búrguer boi 560g','Pote 250g (com tampa)','Pote 500g (com tampa)','Tampa laminada de pote','Embalagem comida 15x20 (200g)','Embalagem comida 16x21 (500g)','Embalagem petisco 70g (pequena)','Embalagem petisco 200g (grande)','Sacola verde','Sacola branca','Sílica (gel)','Sachê metalizado (caldo de ossos)','Pote caldo 100g','Colher dosadora','Lacre de indução metálica'];
+const INV_ETIQUETAS=['Comida de boi','Comida de frango','Comida de frango crua','Comida de porco','Comida de pato','Comida de peru','Comida crua sem ossos de boi','Caldo de ossos bovino 100g','Caldo de ossos bovino 500g','Caldo de ossos frango 100g','Caldo de ossos frango 500g','Caldo de ossos pato 100g','Caldo de ossos pato 500g','Caldo de ossos porco 100g','Caldo de ossos porco 500g','Casco bovino 30g','Casco P','Casco G','Coração bovino','Fígado bovino','Filé bovino','Lambari','Moela de frango','Moela de pato','Petisco de pato','Etiqueta branca pequena','Etiqueta branca grande','Etiqueta 10x15 adesiva','Etiqueta 9x11 colorida (dieta comercial)','Etiqueta de verso 9x5 adesiva','Etiqueta frontal gráfica','Rótulo caldo 100g','Rótulo caldo 500g'];
 function _nk(s){ return (''+s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\(.*?\)/g,'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim(); }
 function inventarioItens(){
   const s=arr=>arr.slice().sort((a,b)=>a.localeCompare(b,'pt'));
@@ -3972,6 +4114,7 @@ function renderFlaviaMenu(){
   html+=card('mon_manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Visualizar','#16a085');
   html+=card('mon_producao','fa-temperature-high','Produção (temperaturas)','RE/POP5-9','Visualizar','#16a085');
   html+=card('acompanha','fa-user-clock','Acompanhamento — Gui/Renata lançaram?','Controle da RT','Diário','#e67e22');
+  html+=card('estoque_emb','fa-box-open','Estoque de embalagens/etiquetas','RE/POP1','Automático','#16a085');
   html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Meus registros (RT)</div>`;
   html+=card('rt_fornecedores','fa-handshake','Qualificação de fornecedores','RE004/POP1','Fornecedores','#8e44ad');
   html+=card('rt_fichasLimpeza','fa-flask','Fichas técnicas de limpeza','RE002/POP2','Produtos de limpeza','#8e44ad');
