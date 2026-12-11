@@ -540,12 +540,14 @@ function render() {
     if (state.page==='manutencao') return renderManutencao();
     if (state.page==='pragas') return renderPragas();
     if (state.page==='inventario') return renderInventario();
+    if (state.page==='proddia') return renderProducaoDia();
     return renderRenataMenu();
   }
   if (state.role==='lorian'){
     const p=state.page||'menu';
     if(p==='fiscalprev') return renderFiscal();
     if(p==='acompanha') return renderAcompanhamento();
+    if(p==='proddia') return renderProducaoDia();
     if(p==='auditoria') return renderAuditLog();
     if(p.indexOf('mon_')===0) return renderMonitor(p.slice(4));
     if(p.indexOf('rt_')===0) return renderRT(p.slice(3));
@@ -560,6 +562,7 @@ function render() {
   if (state.page==='config') return renderConfig();
   if (state.page==='auditoria') return renderAuditLog();
   if (state.page==='invgui') return renderInventarioGui();
+  if (state.page==='proddia') return renderProducaoDia();
   if (state.page==='recebimento') return renderRecebimento();
   if (state.page==='receitas') return renderReceitas();
   if (state.page==='petiscos') return renderPetiscos();
@@ -3492,6 +3495,66 @@ function _fichaMateriaisHTML(){
     </div>
   </details>`;
 }
+function setProdDia(id){ state.prodDiaId=id; render(); }
+function _proddiaSec(txt,cor){ return `<div style="background:${cor};color:#fff;font-weight:800;font-size:12px;letter-spacing:.4px;padding:7px 11px;border-radius:8px;margin:16px 0 8px;text-transform:uppercase">${txt}</div>`; }
+function renderProducaoDia(){
+  const hist=(state.db.history||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('menu')"><i class="fas fa-arrow-left"></i> Início</button>`;
+  html+=_regHeader('Produção do dia','Lista de produção (lançada pelo Gui)','Direto no sistema','#5a7a1e',null);
+  html+=`<button class="btn btn-full" style="margin:2px 0 10px;background:#e8f1fb;color:#1b5fa8;border-color:#bcd6f0;font-weight:700" onclick="loadData()"><i class="fas fa-rotate"></i> Atualizar (puxar do Gui)</button>`;
+  if(!hist.length){ html+=`<div class="empty"><i class="fas fa-clipboard-list"></i><p>Nenhuma produção lançada ainda. Quando o Gui lançar a produção do dia, ela aparece aqui.</p></div>`; document.getElementById('content').innerHTML=html; return; }
+  const h = state.prodDiaId ? (hist.find(x=>x.id===state.prodDiaId)||hist[0]) : hist[0];
+  if(hist.length>1){
+    html+=`<div class="field" style="margin-bottom:10px"><label>Dia da produção</label><select onchange="setProdDia(this.value)">`+hist.slice(0,30).map(x=>`<option value="${x.id}"${x.id===h.id?' selected':''}>${fmtD(x.date)}${(x.recipes&&x.recipes.length)?(' — '+_esc(x.recipes.slice(0,2).join(', '))):''}</option>`).join('')+`</select></div>`;
+  }
+  const sel=h.selected||{};
+  const selArr=Object.values(sel).filter(s=>s&&s.recipe);
+  const totalG=selArr.reduce((a,s)=>a+totalGofSel(s),0);
+  const p=(h.date||'').split('-'); const lote=`${p[0]||''}${p[1]||''}${p[2]||''}`;
+  html+=`<div style="background:#eef3df;border:1px solid #cfe0a8;border-radius:10px;padding:10px 12px;margin-bottom:6px;font-size:12px">
+    <div><b>Data:</b> ${fmtD(h.date)} &nbsp;·&nbsp; <b>Lote:</b> ${lote}</div>
+    <div style="margin-top:3px;font-weight:800;color:#4e6a1a">Total de matéria-prima: ${(totalG/1000).toFixed(2)} kg</div></div>`;
+  const selCom=selArr.filter(s=>s.recipe.type==='comercial');
+  const selPer=selArr.filter(s=>s.recipe.type==='personalizada');
+  const thead=cols=>`<thead><tr style="background:#e7eef6">`+cols.map(c=>`<th style="text-align:left;padding:6px;border:1px solid var(--border);font-size:11px">${c}</th>`).join('')+`</tr></thead>`;
+  if(selCom.length){
+    html+=_proddiaSec('Pedidos — Dietas comerciais','#2a5d8f');
+    html+=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:460px">`+thead(['Receita','Pacotes','Personalizados','Total'])+`<tbody>`;
+    selCom.forEach(s=>{ const r=s.recipe; const tg=(s.p200||0)*200+(s.p500||0)*500+(s.customs||[]).reduce((a,c)=>a+c.qty*c.g,0);
+      const pad=[]; if((s.p200||0)>0)pad.push(s.p200+'×200g'); if((s.p500||0)>0)pad.push(s.p500+'×500g');
+      const cust=(s.customs||[]).map(c=>`${c.qty}×${c.g}g – ${_esc(c.name)}`).join('<br>');
+      html+=`<tr><td style="padding:5px 6px;border:1px solid var(--border);font-weight:600">${_esc(r.name.replace('Dieta Comercial ',''))}${r.barf?' <span class="badge badge-red" style="font-size:9px">BARF</span>':''}</td><td style="padding:5px 6px;border:1px solid var(--border)">${pad.join(' + ')||'—'}</td><td style="padding:5px 6px;border:1px solid var(--border);font-size:11px">${cust||'—'}</td><td style="padding:5px 6px;border:1px solid var(--border);text-align:right;font-weight:700">${(tg/1000).toFixed(2)} kg</td></tr>`;
+    });
+    html+=`</tbody></table></div>`;
+  }
+  if(selPer.length){
+    html+=_proddiaSec('Pedidos — Dietas personalizadas','#2a5d8f');
+    html+=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:460px">`+thead(['Tutor / Pet','Sabor','Unidades','MP total'])+`<tbody>`;
+    selPer.forEach(s=>{ const r=s.recipe; const un=s.unidades!==undefined?s.unidades:(r.defQty||30); const tg=un*(r.pktG||0);
+      html+=`<tr><td style="padding:5px 6px;border:1px solid var(--border);font-weight:600">${_esc(r.tutor)} — ${_esc(r.dog)}</td><td style="padding:5px 6px;border:1px solid var(--border)">${_esc(r.cat)}</td><td style="padding:5px 6px;border:1px solid var(--border)">${un} unid${r.pktG?(' × '+r.pktG+'g'):''}</td><td style="padding:5px 6px;border:1px solid var(--border);text-align:right;font-weight:700">${tg>0?(tg/1000).toFixed(2)+' kg':'—'}</td></tr>`;
+    });
+    html+=`</tbody></table></div>`;
+  }
+  let mp=[]; try{ mp=computeMP(sel); }catch(e){}
+  const catOrder={cru:0,proteina:1,vegetal:2,suplemento:3};
+  mp.sort((a,b)=>{ const ca=(catOrder[a.cat]==null?3:catOrder[a.cat]), cb=(catOrder[b.cat]==null?3:catOrder[b.cat]); if(ca!==cb) return ca-cb; return a.name.localeCompare(b.name,'pt'); });
+  if(mp.length){
+    html+=_proddiaSec('Matéria-prima — rastreabilidade','#C0392B');
+    html+=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;min-width:520px">`+thead(['Ingrediente','Preparo','Total','Marca','Lote'])+`<tbody>`;
+    const CATL={cru:'Alimentos crus — separar do cozimento',proteina:'Proteínas (carnes, vísceras, ovos, laticínios)',vegetal:'Vegetais e legumes',suplemento:'Complementos e suplementos'};
+    const CATF={cru:'#fdecea',proteina:'#fef3e0',vegetal:'#e8f5e9',suplemento:'#e8f0fe'};
+    let last=null;
+    mp.forEach(e=>{ if(e.cat!==last){ html+=`<tr><td colspan="5" style="padding:4px 6px;border:1px solid var(--border);background:${CATF[e.cat]||'#eee'};font-weight:800;font-size:10px;text-transform:uppercase">${CATL[e.cat]||e.cat}</td></tr>`; last=e.cat; }
+      const isAnimal=(e.cat==='proteina'||e.cat==='cru'); const fl=isAnimal?fifoLookup(e.name):{marca:'',lote:''};
+      const nome=e.name+(normalizeName(e.name)==='Ovo'?` (${Math.round(e.total/50)} unid)`:'');
+      html+=`<tr><td style="padding:4px 6px;border:1px solid var(--border)">${_esc(nome)}</td><td style="padding:4px 6px;border:1px solid var(--border)">${e.raw?'Cru':'Cozido'}</td><td style="padding:4px 6px;border:1px solid var(--border);text-align:right;font-weight:700">${(e.total/1000).toFixed(2)} kg</td><td style="padding:4px 6px;border:1px solid var(--border)">${isAnimal?(_esc(fl.marca)||'—'):'—'}</td><td style="padding:4px 6px;border:1px solid var(--border)">${isAnimal?(_esc(fl.lote)||'—'):'—'}</td></tr>`;
+    });
+    html+=`<tr style="background:#f6e6c9"><td style="padding:5px 6px;border:1px solid var(--border);font-weight:800" colspan="2">TOTAL GERAL</td><td style="padding:5px 6px;border:1px solid var(--border);text-align:right;font-weight:800">${(totalG/1000).toFixed(2)} kg</td><td style="border:1px solid var(--border)" colspan="2"></td></tr>`;
+    html+=`</tbody></table></div>`;
+  }
+  html+=`<div style="font-size:11px;color:var(--text-3);margin-top:12px;text-align:center"><i class="fas fa-circle-info"></i> Mesma lista que saía no PDF do WhatsApp — agora direto aqui.</div>`;
+  document.getElementById('content').innerHTML=html;
+}
 function renderInventarioGui(){
   let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('recebimento')"><i class="fas fa-arrow-left"></i> Voltar</button>`;
   html+=_regHeader('Inventário da semana','RE/POP1 · contagem da Renata (sexta)','O que tem em estoque','#d35400',null);
@@ -3616,6 +3679,7 @@ function renderRenataMenu(){
   let html=modoBanner('Registros do dia a dia'); html+=respBar();
   html+=`<div style="font-size:12px;color:var(--text-2);margin:2px 2px 2px">Toque num card para abrir o registro. A cor do selo mostra o que está <b>em dia</b>, <b>pendente</b> ou <b>vencido</b>.</div>`;
   html+=_secHeader('A cada produção','fa-utensils','#9a6a12');
+  html+=_menuCard('proddia','fa-clipboard-list','Produção do dia (do Gui)','Lista de produção','A cada produção','producao','#5a7a1e',null);
   html+=_menuCard('comidas','fa-utensils','Comidas — temperaturas','RE/POP5-9','A cada produção','producao','#b5cd5a',_renataStatus('comidas'));
   html+=_menuCard('petiscos','fa-bone','Petiscos / mastigáveis','RE/POP5-9','A cada produção','producao','#e0a93a',_renataStatus('petiscos'));
   html+=_secHeader('Diário','fa-sun','#1b5fa8');
@@ -4248,6 +4312,7 @@ function renderFlaviaMenu(){
   html+=_secHeader('Monitorar (Gui e Renata)','fa-eye','#16a085');
   html+=`<div style="font-size:11px;color:var(--text-3);margin:-4px 2px 8px"><i class="fas fa-lock-open"></i> Só leitura do que a equipe lançou.</div>`;
   html+=_menuCard('mon_producao','fa-temperature-high','Produção — temperaturas','RE/POP5-9','A cada produção','producao','#16a085',null);
+  html+=_menuCard('proddia','fa-clipboard-list','Produção do dia (do Gui)','Lista de produção','A cada produção','producao','#16a085',null);
   html+=_menuCard('mon_recebimento','fa-truck-ramp-box','Recebimento (Gui)','RE001/POP1','A cada entrega','ocorrencia','#16a085',null);
   html+=_menuCard('mon_higienizacao','fa-spray-can-sparkles','Higienização','RE001/POP2','Diário','diario','#16a085',null);
   html+=_menuCard('mon_tempequip','fa-temperature-low','Temperatura dos equipamentos','RE002/POP6','Diário','diario','#16a085',null);
