@@ -540,7 +540,6 @@ function render() {
     if (state.page==='manutencao') return renderManutencao();
     if (state.page==='pragas') return renderPragas();
     if (state.page==='inventario') return renderInventario();
-    if (state.page==='estoque_emb') return renderEstoqueEmb();
     return renderRenataMenu();
   }
   if (state.role==='lorian'){
@@ -550,7 +549,6 @@ function render() {
     if(p==='auditoria') return renderAuditLog();
     if(p.indexOf('mon_')===0) return renderMonitor(p.slice(4));
     if(p.indexOf('rt_')===0) return renderRT(p.slice(3));
-    if(p==='estoque_emb') return renderEstoqueEmb();
     return renderFlaviaMenu();
   }
   if (state.role==='fiscal'){
@@ -561,7 +559,7 @@ function render() {
   }
   if (state.page==='config') return renderConfig();
   if (state.page==='auditoria') return renderAuditLog();
-  if (state.page==='estoque_emb') return renderEstoqueEmb();
+  if (state.page==='invgui') return renderInventarioGui();
   if (state.page==='recebimento') return renderRecebimento();
   if (state.page==='receitas') return renderReceitas();
   if (state.page==='petiscos') return renderPetiscos();
@@ -1885,10 +1883,19 @@ async function _carregarRecebimento(){
 }
 // FIFO/PEPS: pro nome da matéria-prima, devolve o lote mais antigo com saldo (>0),
 // senão o mais antigo. Vazio se não houver recebimento correspondente.
+function _fifoKey(s){
+  const SYN={boi:'bovino',bovina:'bovino',vaca:'bovino',vitela:'bovino',bife:'bovino',porco:'suino',suina:'suino',leitao:'suino',galinha:'frango',frangos:'frango'};
+  const STOP={de:1,da:1,do:1,das:1,dos:1,e:1,com:1,sem:1};
+  return _norm(s).split(' ').filter(w=>w&&!STOP[w]).map(w=>SYN[w]||w).sort().join(' ');
+}
 function fifoLookup(mpNome){
   const itens=((state.db&&state.db.recebimentos)||[]).concat(_fifoCache||[]); if(!itens.length) return {marca:'',lote:''};
-  const n=_norm(mpNome); if(!n) return {marca:'',lote:''};
-  let cand=itens.filter(x=>{ const p=_norm(x.produto); return p&&(p===n||p.includes(n)||n.includes(p)); });
+  const na=_fifoKey(mpNome); const naSet=na.split(' ').filter(Boolean); if(!naSet.length) return {marca:'',lote:''};
+  let cand=itens.filter(x=>{ const pb=_fifoKey(x.produto); if(!pb) return false; const pbSet=pb.split(' ').filter(Boolean);
+    if(na===pb) return true;
+    const small=naSet.length<=pbSet.length?naSet:pbSet, big=naSet.length<=pbSet.length?pbSet:naSet;
+    return small.every(w=>big.indexOf(w)>=0);
+  });
   if(!cand.length) return {marca:'',lote:''};
   const comSaldo=cand.filter(x=>x.saldo==null||x.saldo>0);
   const pool=comSaldo.length?comSaldo:cand;
@@ -3152,20 +3159,26 @@ function confirmDeleteHist(id){
 function fillComidaTemps(id){
   const h=(state.db.history||[]).find(x=>x.id===id); if(!h) return;
   const mp=computeMP(h.selected||{});
-  const prot=mp.filter(e=>!e.raw && categorizaIngrediente(normalizeName(e.name))==='proteina' && !/ricota|cottage/i.test(e.name));
-  if(!prot.length){ toast('Sem proteínas cozidas pra monitorar nesse dia'); return; }
+  // rastreáveis = tudo de origem animal + ovo + queijo (proteína). Legumes/verduras/frutas ficam de fora.
+  const rastre=mp.filter(e=>e.cat==='proteina');
+  if(!rastre.length){ toast('Sem matérias-primas rastreáveis nesse dia'); return; }
   if(!h.temps) h.temps={};
-  const rows=prot.map(e=>{
+  const rows=rastre.map(e=>{
     const fl=fifoLookup(e.name); const val=(h.temps[e.name]||'');
     const nm=e.name.replace(/'/g,"\\'");
-    return `<div style="padding:8px 0;border-bottom:1px solid var(--border)">
-      <div style="font-size:13px;font-weight:700">${e.name}</div>
-      <div style="font-size:11px;color:var(--text-2);margin:2px 0 6px">Marca: ${fl.marca||'—'} &nbsp;·&nbsp; Lote: ${fl.lote||'—'} &nbsp;(FIFO do recebimento)</div>
-      <input type="text" inputmode="decimal" placeholder="Temp. cozimento °C (mín. 74)" value="${(''+val).replace(/"/g,'&quot;')}" oninput="_setComidaTemp('${id}','${nm}',this.value)" style="width:100%">
+    const cozida = !e.raw && !/ricota|cottage|queijo|mussarela|parmes/i.test(e.name);
+    const parts=[fl.marca&&('Marca '+fl.marca), fl.lote&&('Lote '+fl.lote), fl.fornecedor&&('Forn. '+fl.fornecedor), fl.nf&&('NF '+fl.nf)].filter(Boolean);
+    const loteLine = parts.length
+      ? `<div style="font-size:11px;color:var(--text-2);margin:3px 0 ${cozida?'6px':'2px'}"><i class="fas fa-tag" style="color:#8e44ad"></i> ${parts.join(' · ')} <span style="color:var(--text-3)">(FIFO)</span></div>`
+      : `<div style="font-size:11px;margin:3px 0 ${cozida?'6px':'2px'};color:#C0392B"><i class="fas fa-triangle-exclamation"></i> sem recebimento lançado (lote em branco)</div>`;
+    return `<div style="padding:9px 0;border-bottom:1px solid var(--border)">
+      <div style="font-size:13px;font-weight:700">${e.name}${cozida?'':' <span style="font-size:10px;font-weight:600;color:var(--text-3)">· só lote</span>'}</div>
+      ${loteLine}
+      ${cozida?`<input type="text" inputmode="decimal" placeholder="Temp. cozimento °C (mín. 74)" value="${(''+val).replace(/"/g,'&quot;')}" oninput="_setComidaTemp('${id}','${nm}',this.value)" style="width:100%">`:''}
     </div>`;
   }).join('');
-  openModal(`<div class="modal-title">Temperaturas — ${h.dateStr||h.date} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>
-    <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">A Renata registra a temperatura de cozimento de cada proteína (mín. 74 °C no centro). Marca e lote vêm automáticos do recebimento (FIFO). Legumes e pré-processados não precisam de medição.</div>
+  openModal(`<div class="modal-title">Temperaturas e lote — ${h.dateStr||h.date} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Temperatura de cozimento (mín. 74 °C) nas proteínas cozidas. Marca, lote, fornecedor e NF vêm automáticos do recebimento (FIFO). Queijo, ovo e carnes cruas mostram só o lote. Legumes, verduras e frutas não entram aqui.</div>
     ${rows}
     <button class="btn btn-primary btn-full" style="margin-top:12px" onclick="saveComidaTemps('${id}')"><i class="fas fa-save"></i> Salvar temperaturas</button>`);
 }
@@ -3303,7 +3316,7 @@ function renderRecebimento(){
   const condSel=k=>`<select onchange="setRecebEdit('${k}',this.value)"><option value=""></option>`+[1,2,3,4,5].map(n=>`<option value="${n}"${sel(k,String(n))}>${n}</option>`).join('')+`</select>`;
   const dopts=(tipo==='emb'?INV_EMBALAGENS.concat(INV_ETIQUETAS):mpSugestoes()).map(n=>`<option value="${n.replace(/"/g,'&quot;')}">`).join('');
   let html=`<div class="card-title" style="margin-bottom:12px;font-size:17px;font-family:'Coolvetica','DM Sans',sans-serif">Recebimento (RE001/POP1)</div>`;
-  html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#f3e8fb;color:#6a1b9a;border-color:#d9b8ec;font-weight:700" onclick="navigate('estoque_emb')"><i class="fas fa-box-open"></i> Ver estoque de embalagens / etiquetas</button>`;
+  html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#fdf0e3;color:#b05600;border-color:#f0cfa0;font-weight:700" onclick="navigate('invgui')"><i class="fas fa-boxes-stacked"></i> Inventário da semana (o que tem em estoque)</button>`;
   html+=`<div class="card">
     <div class="field" style="margin-bottom:10px"><label>Tipo de recebimento</label>
       <div style="display:flex;gap:8px">
@@ -3479,6 +3492,14 @@ function _fichaMateriaisHTML(){
     </div>
   </details>`;
 }
+function renderInventarioGui(){
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('recebimento')"><i class="fas fa-arrow-left"></i> Voltar</button>`;
+  html+=_regHeader('Inventário da semana','RE/POP1 · contagem da Renata (sexta)','O que tem em estoque','#d35400',null);
+  html+=`<button class="btn btn-full" style="margin:2px 0 10px;background:#e8f1fb;color:#1b5fa8;border-color:#bcd6f0;font-weight:700" onclick="loadData()"><i class="fas fa-rotate"></i> Atualizar (puxar da central)</button>`;
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Contagem semanal da Renata — carnes, secos, limpeza, <b>embalagens e etiquetas</b>, tudo junto. Use pra ver o que precisa comprar ou não.</div>`;
+  html+=`<div class="card">`+inventarioResumoHTML()+`</div>`;
+  document.getElementById('content').innerHTML=html;
+}
 function renderEstoqueEmb(){
   const {baseDate, itens}=computeEstoqueEmb();
   let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('menu')"><i class="fas fa-arrow-left"></i> Início</button>`;
@@ -3603,7 +3624,6 @@ function renderRenataMenu(){
   html+=_secHeader('Semanal (toda sexta)','fa-calendar-week','#4e6a1a');
   html+=_menuCard('carnes','fa-drumstick-bite','Carnes de sexta','RE002/POP5-9','Toda sexta','semanal','#C0392B',null);
   html+=_menuCard('inventario','fa-boxes-stacked','Inventário','RE/POP1','Toda sexta','semanal','#d35400',_renataStatus('inventario'));
-  html+=_menuCard('estoque_emb','fa-box-open','Estoque de embalagens/etiquetas','RE/POP1','Automático','auto','#8e44ad',null);
   html+=_secHeader('Mensal','fa-calendar-days','#7b2fb0');
   html+=_menuCard('conduta','fa-user-check','Conduta/higiene do colaborador','RE005/POP3','Mensal','mensal','#8e44ad',_renataStatus('conduta'));
   html+=_menuCard('agua','fa-droplet','Análise de água','RE001/POP4','Mensal','mensal','#2980b9',_renataStatus('agua'));
@@ -4236,7 +4256,6 @@ function renderFlaviaMenu(){
   html+=_menuCard('mon_pragas','fa-bug','Pragas e iscas','RE001/POP7','Quando ocorrer','ocorrencia','#16a085',null);
   html+=_menuCard('mon_manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Quando ocorrer','ocorrencia','#16a085',null);
   html+=_menuCard('acompanha','fa-user-clock','Acompanhamento — a equipe lançou?','Controle da RT','Diário','diario','#e67e22',null);
-  html+=_menuCard('estoque_emb','fa-box-open','Estoque de embalagens/etiquetas','RE/POP1','Automático','auto','#16a085',null);
   html+=_secHeader('Meus registros — quando ocorrer','fa-bolt','#a9561a');
   html+=_menuCard('rt_fornecedores','fa-handshake','Qualificação de fornecedores','RE004/POP1','Novo fornecedor','ocorrencia','#8e44ad',_rtStatus('fornecedores'));
   html+=_menuCard('rt_fichasLimpeza','fa-flask','Fichas técnicas de limpeza','RE002/POP2','Novo produto','ocorrencia','#8e44ad',_rtStatus('fichasLimpeza'));
