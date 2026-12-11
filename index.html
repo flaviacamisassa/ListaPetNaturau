@@ -2351,7 +2351,7 @@ function gerarRelatorio(){
   // SALVAR HISTÓRICO
   if(!window._gerarPDFonly){
     const hist={
-      id:'h'+Date.now(), date:state.today.date, dateStr:fmtDate(state.today.date),
+      id:'h'+lote, ts:Date.now(), savedAt:new Date().toLocaleString('pt-BR'), date:state.today.date, dateStr:fmtDate(state.today.date),
       recipes:Object.values(sel).map(s=>recName(s.recipe)).filter(Boolean),
       totalKg:(totalMP/1000).toFixed(2),
       selected:JSON.parse(JSON.stringify(sel))
@@ -3495,10 +3495,14 @@ function _fichaMateriaisHTML(){
     </div>
   </details>`;
 }
+function _histKey(h){ if(h&&h.ts) return +h.ts; if(h&&h.savedAt){ const p=(''+h.savedAt).match(/(\d{2})\/(\d{2})\/(\d{4})[ ,]+(\d{2}):(\d{2})(?::(\d{2}))?/); if(p) return new Date(+p[3],+p[2]-1,+p[1],+p[4],+p[5],+(p[6]||0)).getTime(); } const m=(''+(h&&h.id||'')).match(/(\d{8,})/); return m?parseInt(m[1]):0; }
+function _histDedup(arr){ const by={}; (arr||[]).forEach(h=>{ if(!h) return; const d=h.date||''; const c=by[d]; if(!c || _histKey(h)>=_histKey(c)) by[d]=h; }); return Object.values(by); }
+function _autoSync(){ try{ if(getCentral() && Date.now()-(state._syncAt||0)>4000){ state._syncAt=Date.now(); loadData(); } }catch(e){} }
 function setProdDia(id){ state.prodDiaId=id; render(); }
 function _proddiaSec(txt,cor){ return `<div style="background:${cor};color:#fff;font-weight:800;font-size:12px;letter-spacing:.4px;padding:7px 11px;border-radius:8px;margin:16px 0 8px;text-transform:uppercase">${txt}</div>`; }
 function renderProducaoDia(){
-  const hist=(state.db.history||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  _autoSync();
+  const hist=_histDedup(state.db.history||[]).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
   let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('menu')"><i class="fas fa-arrow-left"></i> Início</button>`;
   html+=_regHeader('Produção do dia','Lista de produção (lançada pelo Gui)','Direto no sistema','#5a7a1e',null);
   html+=`<button class="btn btn-full" style="margin:2px 0 10px;background:#e8f1fb;color:#1b5fa8;border-color:#bcd6f0;font-weight:700" onclick="loadData()"><i class="fas fa-rotate"></i> Atualizar (puxar do Gui)</button>`;
@@ -4758,7 +4762,8 @@ function renderCarnes(){
   document.getElementById('content').innerHTML=html;
 }
 function renderComidasRenata(){
-  const hist=(state.db.history||[]);
+  _autoSync();
+  const hist=_histDedup(state.db.history||[]);
   const today=state.today.date||todayStr();
   let html=modoBanner('Temperaturas do cozimento das comidas');
   html+=`<button class="btn btn-full" style="margin:2px 0 8px;background:#e8f1fb;color:#1b5fa8;border-color:#bcd6f0;font-weight:700" onclick="loadData()"><i class="fas fa-rotate"></i> Atualizar (puxar a produção do Gui)</button>`;
