@@ -335,6 +335,7 @@ function uid() { return 'r'+Date.now()+Math.random().toString(36).slice(2,6); }
 
 // ── GOOGLE DRIVE AUTH ────────────────────────────────────
 function handleAuth() {
+  if (getCentral()) { const u=prompt('Central de dados (endereço do Apps Script). Apague o texto e dê OK para desconectar:', getCentral()); if(u!==null) setCentral(u); return; }
   if (state.driveToken && state.driveToken !== 'local') {
     if (confirm('Desconectar do Google Drive?')) {
       state.driveToken = null; state.driveFileId = null;
@@ -382,7 +383,33 @@ function checkAuthCallback() {
 }
 
 // ── DATA PERSISTENCE ─────────────────────────────────────
+// ── CENTRAL DE DADOS (Apps Script) — arquivo compartilhado ──
+function getCentral(){ try{ return localStorage.getItem('petnaturau-central')||''; }catch(e){ return ''; } }
+function setCentral(url){ url=(url||'').trim(); try{ if(url) localStorage.setItem('petnaturau-central',url); else localStorage.removeItem('petnaturau-central'); }catch(e){} toast(url?'✅ Central conectada — recarregando…':'Central removida'); setTimeout(function(){ location.href=location.pathname; }, 500); }
+function promptCentral(){ const u=prompt('Cole o endereço (link /exec) da central de dados do Apps Script:', getCentral()); if(u) setCentral(u); }
+function _dbVazio(db){ if(!db||typeof db!=='object') return true; const a=k=>Array.isArray(db[k])&&db[k].length; const o=k=>db[k]&&typeof db[k]==='object'&&Object.keys(db[k]).length; if(a('history')||a('recebimentos')||a('petiscosHistory')||a('conduta')||a('agua')||a('pragas')||a('manutencao')) return false; if(o('inventario')||o('tempEquip')||o('higienizacao')||o('rt')||o('assinaturas')) return false; return true; }
+
 async function loadData() {
+  if (getCentral()) {
+    const url=getCentral();
+    try{
+      const res=await fetch(url+(url.indexOf('?')>=0?'&':'?')+'op=load&_='+Date.now());
+      const txt=await res.text(); let r; try{ r=JSON.parse(txt); }catch(e){ throw new Error('resposta inválida'); }
+      const db=(r && r.ok && r.db)?r.db:r;
+      if(!db || typeof db!=='object') throw new Error('resposta vazia');
+      if(_dbVazio(db)){
+        let localDb=null; try{ const raw=localStorage.getItem('petnaturau-db'); localDb=raw?JSON.parse(raw):null; }catch(e){}
+        if(localDb && !_dbVazio(localDb) && confirm('A central de dados está vazia. Enviar os dados que já existem NESTE aparelho para a central (migração inicial)?')){
+          state.db=localDb; ensureDbShape(); await saveData(); render(); _carregarRecebimento(); return;
+        }
+      }
+      state.db=db; try{ localStorage.setItem('petnaturau-db', JSON.stringify(db)); }catch(e){}
+    }catch(e){
+      const raw=localStorage.getItem('petnaturau-db'); state.db = raw?JSON.parse(raw):defaultDB();
+      toast('⚠️ Central indisponível — usando a última cópia deste aparelho');
+    }
+    ensureDbShape(); render(); _carregarRecebimento(); return;
+  }
   if (state.driveToken === 'local') {
     const raw = localStorage.getItem('petnaturau-db');
     state.db = raw ? JSON.parse(raw) : defaultDB();
@@ -461,6 +488,15 @@ async function saveData() {
   const body = JSON.stringify(state.db, null, 2);
   // sempre salva local como backup
   localStorage.setItem('petnaturau-db', body);
+  if (getCentral()) {
+    try{
+      const res=await fetch(getCentral(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'save',db:state.db})});
+      const txt=await res.text(); let r=null; try{ r=JSON.parse(txt); }catch(e){}
+      if(r && r.error){ toast('⚠️ Central: '+r.error); }
+      else { toast('💾 Salvo na central'); }
+    }catch(e){ toast('⚠️ Sem conexão com a central — salvo só neste aparelho'); }
+    return;
+  }
   if (!state.driveToken || state.driveToken === 'local') return;
   try {
     if (state.driveFileId) {
@@ -539,11 +575,14 @@ function renderNoData() {
     <div class="empty" style="padding-top:60px">
       <i class="fas fa-paw" style="font-size:48px;opacity:.3;color:var(--green-dark)"></i>
       <p style="font-family:'Coolvetica','DM Sans',sans-serif;font-size:22px;margin:12px 0 6px;opacity:.8">PetNaturau</p>
-      <p style="margin-bottom:24px;font-size:13px">Faça login com o Google Drive para acessar as receitas e o histórico de produção.</p>
-      <button class="btn btn-primary btn-full" style="max-width:260px;margin:0 auto 10px" onclick="handleAuth()">
+      <p style="margin-bottom:22px;font-size:13px">Conecte à central de dados compartilhada para ver tudo sincronizado (produção, registros e temperaturas).</p>
+      <button class="btn btn-primary btn-full" style="max-width:280px;margin:0 auto 10px" onclick="promptCentral()">
+        <i class="fas fa-cloud"></i> Conectar à central de dados
+      </button>
+      <button class="btn btn-full" style="max-width:280px;margin:0 auto 10px" onclick="handleAuth()">
         <i class="fab fa-google-drive"></i> Entrar com Google Drive
       </button>
-      <button class="btn btn-full" style="max-width:260px;margin:0 auto" onclick="initLocal()">
+      <button class="btn btn-full" style="max-width:280px;margin:0 auto" onclick="initLocal()">
         <i class="fas fa-mobile-alt"></i> Usar somente neste dispositivo
       </button>
     </div>`;
@@ -3206,15 +3245,17 @@ async function lerFotosIA(){
   const fotos=((state.recebEdit&&state.recebEdit.fotos)||[]).filter(Boolean);
   if(!fotos.length){ toast('⚠️ Anexe ao menos 1 foto (NF / lote)'); return; }
   state.aiLoading=true; render();
+  const _t0=Date.now();
+  const _tm=setInterval(()=>{ const b=document.getElementById('ia-btn'); if(b) b.innerHTML='<i class="fas fa-spinner fa-spin"></i> Lendo as fotos… '+Math.round((Date.now()-_t0)/1000)+'s'; },1000);
   try{
     const resp=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({tipo:(state.recebEdit.tipo||'mp'),images:fotos})});
     const txt=await resp.text(); let data; try{data=JSON.parse(txt);}catch(e){ throw new Error('resposta inválida do servidor'); }
     if(data.error) throw new Error(data.error);
     const c=data.campos||data; const e=state.recebEdit;
     ['produto','marca','fornecedor','lote','nf','sif','validade','peso','quantidade','data'].forEach(k=>{ if(c[k]!==undefined&&(''+c[k]).trim()!=='') e[k]=c[k]; });
-    state.aiLoading=false; render();
-    toast('✅ IA preencheu — confira antes de salvar');
-  }catch(err){ state.aiLoading=false; render(); toast('⚠️ Erro na IA: '+(err.message||err)); }
+    clearInterval(_tm); state.aiLoading=false; render();
+    toast('✅ IA preencheu em '+Math.round((Date.now()-_t0)/1000)+'s — confira antes de salvar');
+  }catch(err){ clearInterval(_tm); state.aiLoading=false; render(); toast('⚠️ Erro na IA: '+(err.message||err)); }
 }
 function renderConfig(){
   const url=getAICfg();
@@ -3225,6 +3266,13 @@ function renderConfig(){
     <button class="btn btn-primary btn-full" onclick="setAIEndpoint(document.getElementById('ai-url').value)"><i class="fas fa-save"></i> Salvar endereço</button>
     ${url?`<button class="btn btn-full" style="margin-top:6px" onclick="setAIEndpoint('')">Remover endereço</button>`:''}
     <div style="font-size:10px;color:var(--text-3);margin-top:8px">A chave da IA fica guardada no Apps Script (nunca no app). O status atual: ${url?'<b style=\"color:#2e7d32\">configurado</b>':'<b style=\"color:#C0392B\">não configurado</b>'}.</div></div>`;
+  const cen=getCentral();
+  html+=`<div class="card" style="margin-top:12px"><div style="font-weight:700;font-size:14px;margin-bottom:6px"><i class="fas fa-cloud"></i> Central de dados (compartilhada)</div>
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Endereço do Apps Script que guarda os dados que todos compartilham (Gui, Renata, Lorian e Fiscal usam o mesmo).</div>
+    <div class="field"><label>Endereço da central (URL /exec)</label><input type="text" id="central-url" placeholder="https://script.google.com/macros/s/.../exec" value="${(cen||'').replace(/"/g,'&quot;')}"></div>
+    <button class="btn btn-primary btn-full" onclick="setCentral(document.getElementById('central-url').value)"><i class="fas fa-save"></i> Salvar central</button>
+    ${cen?`<button class="btn btn-full" style="margin-top:6px" onclick="setCentral('')">Desconectar central</button>`:''}
+    <div style="font-size:10px;color:var(--text-3);margin-top:8px">Status: ${cen?'<b style=\"color:#2e7d32\">conectada</b>':'<b style=\"color:#C0392B\">não conectada</b>'}.</div></div>`;
   document.getElementById('content').innerHTML=html;
 }
 function setRecebTipo(t){ setRecebEdit('tipo',t); render(); }
@@ -3274,7 +3322,7 @@ function renderRecebimento(){
       <input type="file" accept="image/*" capture="environment" onchange="recebFoto(this,2)">
       <div id="receb-foto-prev-2">${e.fotos&&e.fotos[2]?`<img src="${e.fotos[2]}" style="max-width:100%;border-radius:8px;margin-top:6px">`:''}</div>
       <div style="font-size:11px;color:var(--text-2);margin-top:6px"><i class="fas fa-info-circle" style="color:var(--blue)"></i> Suba a foto da NF e do lote/matéria-prima (até 3).</div>
-      <button class="btn btn-full" style="margin-top:8px;background:#6a1b9a;color:#fff;border-color:#6a1b9a" onclick="lerFotosIA()" ${state.aiLoading?'disabled':''}><i class="fas fa-wand-magic-sparkles"></i> ${state.aiLoading?'Lendo as fotos…':'Ler fotos com IA'}</button>
+      <button id="ia-btn" class="btn btn-full" style="margin-top:8px;background:#6a1b9a;color:#fff;border-color:#6a1b9a" onclick="lerFotosIA()" ${state.aiLoading?'disabled':''}>${state.aiLoading?'<i class="fas fa-spinner fa-spin"></i> Lendo as fotos… 0s':'<i class="fas fa-wand-magic-sparkles"></i> Ler fotos com IA'}</button>${state.aiLoading?`<div style="font-size:10px;color:var(--text-3);margin-top:4px;text-align:center">A IA costuma levar ~10–25s. Pode deixar a tela aberta que ela preenche sozinha.</div>`:''}
       <div style="text-align:right;margin-top:4px"><a onclick="navigate('config')" style="font-size:10px;color:var(--text-3);cursor:pointer;text-decoration:underline">⚙️ Configurar IA</a></div>
     </div>
     <div class="field"><label>Produto / Matéria-prima</label>
@@ -3496,29 +3544,75 @@ function _tap(label,field,cur,opts,setFn,renderFn){
 function _datalist(id,arr){ return `<datalist id="${id}">`+arr.map(x=>`<option value="${_esc(x)}">`).join('')+`</datalist>`; }
 
 // ── MENU INICIAL (com periodicidade) ──
+// ── COMPONENTES DE MENU (visual Checklist Fácil) ──
+function _periBadge(txt, tone){
+  const C={diario:['#e8f1fb','#1b5fa8'],producao:['#fff3dd','#9a6a12'],semanal:['#eef3df','#4e6a1a'],mensal:['#f3e8fb','#7b2fb0'],anual:['#e4eef1','#1F6F8B'],ocorrencia:['#fbe7da','#a9561a'],auto:['#eceff1','#555']};
+  const c=C[tone]||C.auto;
+  return `<span style="font-size:10px;font-weight:800;letter-spacing:.4px;background:${c[0]};color:${c[1]};padding:3px 9px;border-radius:12px;text-transform:uppercase;white-space:nowrap">${txt}</span>`;
+}
+function _statusChip(st){
+  if(!st) return '';
+  const C={ok:['#e7f4e7','#2e7d32','fa-circle-check'],pend:['#fbf3e3','#b8860b','fa-clock'],venc:['#fdecea','#C0392B','fa-triangle-exclamation'],info:['#eceff1','#5a6672','fa-circle-info'],none:['#f0f1f2','#8a95a1','fa-minus']};
+  const c=C[st.k]||C.none;
+  return `<span style="font-size:10px;font-weight:700;background:${c[0]};color:${c[1]};padding:3px 8px;border-radius:12px;white-space:nowrap"><i class="fas ${c[2]}"></i> ${st.label}</span>`;
+}
+function _secHeader(txt, ic, cor){
+  return `<div style="display:flex;align-items:center;gap:8px;margin:18px 2px 10px"><div style="width:4px;height:17px;background:${cor};border-radius:3px"></div><i class="fas ${ic}" style="color:${cor};font-size:13px"></i><span style="font-weight:800;font-size:12px;letter-spacing:.7px;color:var(--text);text-transform:uppercase">${txt}</span></div>`;
+}
+function _menuCard(pg,ic,tit,cod,peri,periTone,cor,status){
+  return `<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:8px;cursor:pointer;padding:12px 13px" onclick="navigate('${pg}')">
+    <div style="width:44px;height:44px;border-radius:12px;background:${cor};display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto;font-size:17px"><i class="fas ${ic}"></i></div>
+    <div style="flex:1;min-width:0">
+      <div style="font-weight:700;font-size:14px;line-height:1.25">${tit}</div>
+      <div style="font-size:10px;color:var(--text-3);margin:2px 0 6px">${cod}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${_periBadge(peri,periTone)}${_statusChip(status)}</div>
+    </div>
+    <i class="fas fa-chevron-right" style="color:var(--text-3);flex:0 0 auto"></i></button>`;
+}
+function _renataStatus(key){
+  try{
+    const today=state.today.date||todayStr(); const mk=mesKey(today);
+    if(key==='comidas'){ const ht=(state.db.history||[]).filter(h=>h.date===today); if(!ht.length) return {k:'none',label:'sem produção hoje'}; return ht.some(h=>h.temps&&Object.keys(h.temps).length)?{k:'ok',label:'feito hoje'}:{k:'pend',label:'temperatura pendente'}; }
+    if(key==='petiscos'){ return (state.db.petiscosHistory||[]).some(h=>h.date===today)?{k:'ok',label:'feito hoje'}:{k:'none',label:'nada hoje'}; }
+    if(key==='tempequip'){ const t=(state.db.tempEquip||{})[today]; const n=t?Object.keys(t).filter(k=>k!=='horario').length:0; return n?{k:'ok',label:'feito hoje'}:{k:'pend',label:'pendente hoje'}; }
+    if(key==='higienizacao'){ const dia=(today||'').slice(8,10); const mm=(state.db.higienizacao||{})[mk]||{}; return Object.values(mm).some(a=>Array.isArray(a)&&a.includes(dia))?{k:'ok',label:'feito hoje'}:{k:'pend',label:'pendente hoje'}; }
+    if(key==='conduta'){ return (state.db.conduta||[]).some(c=>mesKey(c.data)===mk)?{k:'ok',label:'feito no mês'}:{k:'pend',label:'pendente no mês'}; }
+    if(key==='agua'){ return (state.db.agua||[]).some(c=>mesKey(c.data)===mk)?{k:'ok',label:'feito no mês'}:{k:'pend',label:'pendente no mês'}; }
+    if(key==='inventario'){ const d=_lastInvDia(); if(!d) return {k:'pend',label:'nunca'}; const days=Math.round((new Date(today+'T00:00:00')-new Date(d+'T00:00:00'))/86400000); return days<=7?{k:'ok',label:'em dia'}:{k:'venc',label:'há '+days+' dias'}; }
+  }catch(e){}
+  return null;
+}
+function _rtStatus(key){
+  try{
+    const cfg=RT_MODULOS[key]; const l=((state.db.rt||{})[key]||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''))[0]; const d=l&&l.data;
+    if(cfg&&cfg.periodo){ if(!d) return {k:'pend',label:'nunca registrado'}; const now=new Date((state.today.date||todayStr())+'T00:00:00'); const diff=Math.round((new Date(d+'T00:00:00').getTime()+cfg.periodo*86400000-now.getTime())/86400000); if(diff<0) return {k:'venc',label:'vencido há '+(-diff)+'d'}; if(diff<=30) return {k:'pend',label:'vence em '+diff+'d'}; return {k:'ok',label:'em dia'}; }
+    return d?{k:'info',label:'último '+fmtD(d)}:{k:'none',label:'sem registro'};
+  }catch(e){ return null; }
+}
+
+// ── MENU INICIAL DA RENATA (agrupado por periodicidade) ──
 function renderRenataMenu(){
-  const card=(pg,ic,tit,cod,per,cor)=>`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:none;margin-bottom:8px;cursor:pointer" onclick="navigate('${pg}')">
-    <div style="width:42px;height:42px;border-radius:10px;background:${cor};display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto"><i class="fas ${ic}"></i></div>
-    <div style="flex:1"><div style="font-weight:700;font-size:14px">${tit}</div><div style="font-size:10px;color:var(--text-3)">${cod}</div>
-    <span style="display:inline-block;margin-top:3px;font-size:9px;font-weight:700;background:#eef3df;color:#5a7a1e;padding:2px 7px;border-radius:10px">${per}</span></div>
-    <i class="fas fa-chevron-right" style="color:var(--text-3)"></i></button>`;
   let html=modoBanner('Registros do dia a dia'); html+=respBar();
-  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:6px 0 8px">Produção</div>`;
-  html+=card('comidas','fa-utensils','Comidas — temperaturas','RE/POP5-9','A cada produção','#b5cd5a');
-  html+=card('petiscos','fa-bone','Petiscos / mastigáveis','RE/POP5-9','A cada produção','#e0a93a');
-  html+=card('carnes','fa-drumstick-bite','Carnes de sexta','RE002/POP5-9','Toda sexta','#C0392B');
-  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:14px 0 8px">Rotina / Higiene</div>`;
-  html+=card('tempequip','fa-temperature-low','Temperatura dos equipamentos','RE002/POP6','Diária','#3498db');
-  html+=card('higienizacao','fa-spray-can-sparkles','Higienização de equip. e instalações','RE001/POP2','Diária','#2e7d32');
-  html+=card('pragas','fa-bug','Constatação de pragas e iscas','RE001/POP7','A cada ocorrência','#795548');
-  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:14px 0 8px">Mensal / Semanal</div>`;
-  html+=card('conduta','fa-user-check','Conduta/higiene do colaborador','RE005/POP3','Mensal','#8e44ad');
-  html+=card('agua','fa-droplet','Análise de água','RE001/POP4','Mensal','#2980b9');
-  html+=card('manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Mensal / quebra','#607d8b');
-  html+=card('inventario','fa-boxes-stacked','Inventário','RE/POP1','Toda sexta','#d35400');
-  html+=card('estoque_emb','fa-box-open','Estoque de embalagens/etiquetas','RE/POP1','Automático','#8e44ad');
+  html+=`<div style="font-size:12px;color:var(--text-2);margin:2px 2px 2px">Toque num card para abrir o registro. A cor do selo mostra o que está <b>em dia</b>, <b>pendente</b> ou <b>vencido</b>.</div>`;
+  html+=_secHeader('A cada produção','fa-utensils','#9a6a12');
+  html+=_menuCard('comidas','fa-utensils','Comidas — temperaturas','RE/POP5-9','A cada produção','producao','#b5cd5a',_renataStatus('comidas'));
+  html+=_menuCard('petiscos','fa-bone','Petiscos / mastigáveis','RE/POP5-9','A cada produção','producao','#e0a93a',_renataStatus('petiscos'));
+  html+=_secHeader('Diário','fa-sun','#1b5fa8');
+  html+=_menuCard('tempequip','fa-temperature-low','Temperatura dos equipamentos','RE002/POP6','Diário','diario','#3498db',_renataStatus('tempequip'));
+  html+=_menuCard('higienizacao','fa-spray-can-sparkles','Higienização de equip. e instalações','RE001/POP2','Diário','diario','#2e7d32',_renataStatus('higienizacao'));
+  html+=_secHeader('Semanal (toda sexta)','fa-calendar-week','#4e6a1a');
+  html+=_menuCard('carnes','fa-drumstick-bite','Carnes de sexta','RE002/POP5-9','Toda sexta','semanal','#C0392B',null);
+  html+=_menuCard('inventario','fa-boxes-stacked','Inventário','RE/POP1','Toda sexta','semanal','#d35400',_renataStatus('inventario'));
+  html+=_menuCard('estoque_emb','fa-box-open','Estoque de embalagens/etiquetas','RE/POP1','Automático','auto','#8e44ad',null);
+  html+=_secHeader('Mensal','fa-calendar-days','#7b2fb0');
+  html+=_menuCard('conduta','fa-user-check','Conduta/higiene do colaborador','RE005/POP3','Mensal','mensal','#8e44ad',_renataStatus('conduta'));
+  html+=_menuCard('agua','fa-droplet','Análise de água','RE001/POP4','Mensal','mensal','#2980b9',_renataStatus('agua'));
+  html+=_menuCard('manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Mensal / quebra','mensal','#607d8b',null);
+  html+=_secHeader('Quando ocorrer','fa-triangle-exclamation','#a9561a');
+  html+=_menuCard('pragas','fa-bug','Constatação de pragas e iscas','RE001/POP7','A cada ocorrência','ocorrencia','#795548',null);
   document.getElementById('content').innerHTML=html;
 }
+
 function _voltar(){ return `<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('menu')"><i class="fas fa-arrow-left"></i> Início</button>`; }
 
 // ── RE001/POP2 — HIGIENIZAÇÃO ──
@@ -3532,10 +3626,10 @@ function marcarLimpeza(item){
 }
 function renderHigienizacao(){
   const mk=mesKey(); const data=(state.db.higienizacao&&state.db.higienizacao[mk])||{};
-  let html=_voltar()+modoBanner('Higienização — RE001/POP2 · diária');
+  let html=_voltar()+_regHeader('Higienização de equip. e instalações','RE001/POP2','Diário','#2e7d32',_renataStatus('higienizacao'));
   html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:10px">Toque em "Limpei" ao higienizar o item (registra o dia de hoje). Mês: ${mk.split('-').reverse().join('/')}</div>`;
   HIGIENIZACAO_GRUPOS.forEach(g=>{
-    html+=`<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-2);margin:12px 0 6px">${g.area}</div>`;
+    html+=`<div style="display:flex;align-items:center;gap:7px;margin:16px 2px 8px"><div style="width:4px;height:15px;background:#2e7d32;border-radius:3px"></div><span style="font-size:11px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--text)">${g.area}</span></div>`;
     html+=g.itens.map(it=>{ const dias=(data[it]||[]); const cj=it.replace(/'/g,"\\'");
       return `<div class="pkt-section" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px">
         <div><div style="font-weight:600;font-size:13px">${it}</div>${dias.length?`<div style="font-size:11px;color:#2e7d32">Limpo nos dias: ${dias.join(', ')}</div>`:`<div style="font-size:11px;color:var(--text-3)">sem registro no mês</div>`}</div>
@@ -3555,16 +3649,18 @@ function saveConduta(){ const e=state.condutaEdit||{itens:{}}; const it=e.itens|
   logAudit('conduta do colaborador', fmtD(e.data||state.today.date)); saveData(); toast('✅ Conduta registrada'); state.condutaEdit=null; navigate('menu'); }
 function renderConduta(){
   const e=state.condutaEdit||{itens:{}}; const it=e.itens||{};
-  let html=_voltar()+modoBanner('Conduta do colaborador — RE005/POP3 · mensal');
+  const _resp=CONDUTA_ITENS.filter((_,i)=>it[i]).length; const _pct=Math.round(_resp/CONDUTA_ITENS.length*100);
+  let html=_voltar()+_regHeader('Conduta / higiene do colaborador','RE005/POP3','Mensal','#8e44ad',_renataStatus('conduta'));
   html+=`<div class="card"><div class="field" style="margin-bottom:8px"><label>Data da verificação</label><input type="date" value="${e.data||state.today.date}" oninput="setConduta('_data',this.value)"></div>
-    <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Toque em Conforme (C) ou Não conforme (NC) para cada item.</div>`;
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:6px">Toque em Conforme, Não conforme ou N/A para cada item.</div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><div style="flex:1;height:8px;background:#eceff1;border-radius:6px;overflow:hidden"><div style="height:100%;width:${_pct}%;background:${_resp===CONDUTA_ITENS.length?'#2e7d32':'#b5cd5a'}"></div></div><span style="font-size:11px;font-weight:800;color:${_resp===CONDUTA_ITENS.length?'#2e7d32':'var(--text-2)'};white-space:nowrap">${_resp} de ${CONDUTA_ITENS.length}</span></div>`;
   const cobs=e.itensObs||{};
   html+=CONDUTA_ITENS.map((item,i)=>`<div style="padding:8px 0;border-bottom:1px solid var(--border)">
     <div style="font-size:13px;margin-bottom:5px">${i+1}. ${item}</div>
     <div style="display:flex;gap:6px">
-      <button class="btn btn-sm" style="flex:1;${it[i]==='C'?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setConduta(${i},'C');renderConduta()">Conforme</button>
-      <button class="btn btn-sm" style="flex:1;${it[i]==='NC'?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="setConduta(${i},'NC');renderConduta()">Não conf.</button>
-      <button class="btn btn-sm" style="flex:1;${it[i]==='NA'?'background:#888;color:#fff;border-color:#888':''}" onclick="setConduta(${i},'NA');renderConduta()">N/A</button>
+      <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${it[i]==='C'?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setConduta(${i},'C');renderConduta()">${it[i]==='C'?'<i class="fas fa-check"></i> ':''}Conforme</button>
+      <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${it[i]==='NC'?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="setConduta(${i},'NC');renderConduta()">Não conf.</button>
+      <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${it[i]==='NA'?'background:#888;color:#fff;border-color:#888':''}" onclick="setConduta(${i},'NA');renderConduta()">N/A</button>
     </div>
     ${it[i]==='NC'?`<input type="text" placeholder="O que foi feito (ação corretiva)" value="${_esc(cobs[i])}" oninput="setConduta('obs_${i}',this.value)" style="margin-top:6px"><button class="btn btn-sm" style="margin-top:6px;border-color:#8e44ad;color:#8e44ad" onclick="novoPlanoDe('Conduta — ${item.replace(/'/g,"\\'").replace(/"/g,'&quot;')}')"><i class="fas fa-clipboard-list"></i> Abrir plano de ação</button>`:''}
     </div>`).join('');
@@ -3588,7 +3684,7 @@ function saveAgua(){ const e=state.aguaEdit||{};
 function renderAgua(){
   const e=state.aguaEdit||{};
   const selOpts=(k,vals)=>`<select onchange="setAgua('${k}',this.value)"><option value=""></option>`+vals.map(x=>`<option value="${x}"${String(e[k])===String(x)?' selected':''}>${x}</option>`).join('')+`</select>`;
-  let html=_voltar()+modoBanner('Análise de água — RE001/POP4 · mensal');
+  let html=_voltar()+_regHeader('Análise de água','RE001/POP4','Mensal','#2980b9',_renataStatus('agua'));
   html+=`<div class="card"><div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setAgua('data',this.value)"></div>`;
   html+=_tap('Ponto de coleta','pontoColeta',e.pontoColeta,['PC1 - Pia recebimento','PC2 - Pia cozinha'],'setAgua','renderAgua');
   html+=`<div class="row2" style="margin-top:8px">
@@ -3658,7 +3754,7 @@ function renderTempEquip(){
     return o;
   };
   const algumAlerta=tempForaLimite(rec);
-  let html=_voltar()+modoBanner('Temperatura dos equipamentos — RE002/POP6 · diária');
+  let html=_voltar()+_regHeader('Temperatura dos equipamentos','RE002/POP6','Diário','#3498db',_renataStatus('tempequip'));
   html+=`<div class="card"><div class="row2">
       <div class="field" style="margin-bottom:0"><label>Dia</label><input type="date" value="${d}" onchange="setTempDate(this.value)"></div>
       <div class="field" style="margin-bottom:0"><label>Horário</label><input type="time" value="${_esc(rec.horario)}" oninput="setTempHora(this.value)"></div>
@@ -3687,7 +3783,7 @@ function saveManut(){ const e=state.manutEdit||{}; if(!e.equipamento){ toast('�
 function delManut(id){ if(!confirm('Apagar?'))return; const m=(state.db.manutencao||[]).find(x=>x.id===id); logAudit('apagou manutenção', (m&&m.equipamento)||id); state.db.manutencao=(state.db.manutencao||[]).filter(x=>x.id!==id); saveData(); render(); }
 function renderManutencao(){
   const e=state.manutEdit||{}; const v=k=>_esc(e[k]);
-  let html=_voltar()+modoBanner('Manutenção / quebras — RE001/POP6 · mensal');
+  let html=_voltar()+_regHeader('Manutenção / quebras','RE001/POP6','Mensal / quebra','#607d8b',null);
   html+=`<div class="card"><div class="card-header"><span class="card-title">Registrar manutenção / quebra</span></div>
     <div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setManut('data',this.value)"></div>
     <div class="field" style="margin-top:8px"><label>Equipamento</label><input type="text" list="eqlist" placeholder="Ex: Desidratadora 2" value="${v('equipamento')}" oninput="setManut('equipamento',this.value)">${_datalist('eqlist',EQUIP_MANUT)}</div>`;
@@ -3716,7 +3812,7 @@ function saveIsca(){ const e=state.iscaEdit||{}; if(!state.db.iscas) state.db.is
 function delIsca(id){ if(!confirm('Apagar?'))return; const m=(state.db.iscas||[]).find(x=>x.id===id); logAudit('apagou isca', (m&&m.numIsca)||id); state.db.iscas=(state.db.iscas||[]).filter(x=>x.id!==id); saveData(); render(); }
 function renderPragas(){
   const e=state.pragaEdit||{}, pv=k=>_esc(e[k]); const i=state.iscaEdit||{}, iv=k=>_esc(i[k]);
-  let html=_voltar()+modoBanner('Pragas e iscas — RE001/POP7 · a cada ocorrência');
+  let html=_voltar()+_regHeader('Pragas e iscas','RE001/POP7','Quando ocorrer','#795548',null);
   html+=`<div class="card"><div class="card-header"><span class="card-title">Constatação de pragas</span></div>
     <div class="row2"><div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setPraga('data',this.value)"></div>
       <div class="field" style="margin-bottom:0"><label>Local</label><input type="text" list="locpg" placeholder="Ex: Estoque" value="${pv('local')}" oninput="setPraga('local',this.value)">${_datalist('locpg',['Estoque','Cozinha','Produção','Banheiro','Entrada','Lixo/resíduos','Área externa'])}</div></div>
@@ -3959,41 +4055,73 @@ function saveRT(key){
 }
 function delRTentry(key,id){ if(!confirm('Apagar este registro?')) return; state.db.rt[key]=((state.db.rt||{})[key]||[]).filter(x=>x.id!==id); saveData(); render(); }
 
+// cabeçalho colorido padrão (visual Checklist Fácil) para qualquer registro
+function _regHeader(title, code, per, color, status){
+  color=color||'#2e7d32';
+  return `<div style="background:${color};color:#fff;border-radius:14px;padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow)">
+     <div style="font-size:10px;letter-spacing:1px;opacity:.9;text-transform:uppercase">${code||''}</div>
+     <div style="font-weight:800;font-size:17px;margin-top:2px;font-family:'Coolvetica','DM Sans',sans-serif">${title}</div>
+     ${(per||status)?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px;align-items:center">${per?`<span style="font-size:10px;font-weight:800;background:rgba(255,255,255,.24);padding:3px 9px;border-radius:12px;text-transform:uppercase">${per}</span>`:''}${status?`<span style="font-size:10px;font-weight:700;background:${status.k==='venc'?'#C0392B':(status.k==='ok'?'#1e8a3c':(status.k==='pend'?'#c98a12':'rgba(255,255,255,.24)'))};padding:3px 9px;border-radius:12px">${status.label}</span>`:''}</div>`:''}
+  </div>`;
+}
+// bloco numerado (visual checklist) para formulários da RT
+function _rtBlock(badge,label,inner){
+  return `<div style="padding:11px 14px;border-top:1px solid var(--border)">
+    <div style="display:flex;gap:9px;align-items:center;margin-bottom:8px">
+      <span style="flex:0 0 auto;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:#eef3df;color:#5a7a1e;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">${badge}</span>
+      <label style="font-size:13px;font-weight:700;color:var(--text);margin:0;line-height:1.25">${label}</label>
+    </div>
+    <div style="padding-left:31px">${inner}</div>
+  </div>`;
+}
+function _rtAnexosBlock(cfg,e){
+  const ax=(e.anexos||[]);
+  const thumbs = ax.length ? ax.map((a,i)=> a.t==='image'
+      ? `<div style="display:inline-block;position:relative;margin:4px 4px 0 0"><img src="${a.d}" style="height:64px;border-radius:6px;display:block"><button class="btn btn-icon btn-sm btn-danger" style="position:absolute;top:-7px;right:-7px;padding:2px 6px" onclick="delRTanexo(${i})"><i class="fas fa-times"></i></button></div>`
+      : `<div style="display:inline-flex;align-items:center;gap:6px;background:var(--bg-2);border:1px solid var(--border);border-radius:8px;padding:5px 9px;margin:4px 4px 0 0;font-size:12px"><i class="fas fa-file-pdf" style="color:#c0392b"></i>${a.n}<button class="btn btn-icon btn-sm btn-danger" style="padding:1px 6px" onclick="delRTanexo(${i})"><i class="fas fa-times"></i></button></div>`
+    ).join('') : `<div style="font-size:11px;color:var(--text-3);padding:4px 0"><i class="fas fa-paperclip"></i> Nenhum anexo ainda.</div>`;
+  const inner=`<div style="display:flex;gap:6px;flex-wrap:wrap">
+      <label class="btn btn-sm" style="cursor:pointer"><i class="fas fa-camera"></i>&nbsp;Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="anexoRT(this)"></label>
+      <label class="btn btn-sm" style="cursor:pointer"><i class="fas fa-paperclip"></i>&nbsp;Arquivo<input type="file" accept="image/*,application/pdf" style="display:none" onchange="anexoRT(this)"></label>
+    </div><div style="margin-top:6px">${thumbs}</div>`;
+  return _rtBlock('<i class="fas fa-paperclip"></i>', cfg.anexo||'Anexos (opcional)', inner);
+}
+function _rtCampoInner(c, v){
+  if(c.type==='botoes') return `<div style="display:flex;flex-wrap:wrap;gap:8px">`+c.opts.map(o=>{const on=v===o;return `<button class="btn" style="flex:1;min-width:92px;font-weight:700;padding:11px 10px;${on?'background:var(--green-dark);color:#fff;border-color:var(--green-dark)':''}" onclick="setRTtap('${c.k}','${(''+o).replace(/'/g,"\\'")}')">${on?'<i class="fas fa-check"></i> ':''}${o}</button>`;}).join('')+`</div>`;
+  if(c.type==='textarea') return `<textarea rows="2" oninput="setRTval('${c.k}',this.value)" style="width:100%">${_esc(v)}</textarea>`;
+  if(c.type==='date') return `<input type="date" value="${_esc(v)}" oninput="setRTval('${c.k}',this.value)" style="width:100%">`;
+  if(c.type==='number') return `<input type="text" inputmode="decimal" value="${_esc(v)}" oninput="setRTval('${c.k}',this.value)" style="width:100%">`;
+  return `<input type="text" value="${_esc(v)}" oninput="setRTval('${c.k}',this.value)" style="width:100%">`;
+}
 function renderRT(key){
   const cfg=RT_MODULOS[key]; if(!cfg) return renderFlaviaMenu();
   if(!state.rtEdit || state.rtEditKey!==key){ state.rtEdit={vals:{},anexos:[]}; state.rtEditKey=key; }
   const e=state.rtEdit;
   const lista=((state.db.rt||{})[key]||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''));
-  let html=_voltar()+modoBanner(cfg.pop+' · '+cfg.titulo);
-  if(cfg.periodo){ const st=statusPeriod(lista[0]&&lista[0].data, cfg.periodo);
-    html+=`<div style="margin-bottom:10px"><span style="font-size:12px;font-weight:700;background:${st.bg};color:${st.fg};padding:5px 12px;border-radius:14px">${st.label}</span></div>`; }
-  html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:10px"><b>${cfg.cod}</b> · ${cfg.per}. ${cfg.ajuda}</div>`;
+  const st=_rtStatus(key);
+  let html=_voltar();
+  html+=`<div style="background:linear-gradient(135deg,#1F6F8B,#2a8ca8);color:#fff;border-radius:14px;padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow)">
+     <div style="font-size:10px;letter-spacing:1px;opacity:.85;text-transform:uppercase">${cfg.pop} · ${cfg.cod}</div>
+     <div style="font-weight:800;font-size:17px;margin-top:2px;font-family:'Coolvetica','DM Sans',sans-serif">${cfg.titulo}</div>
+     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px;align-items:center">
+        <span style="font-size:10px;font-weight:800;background:rgba(255,255,255,.22);padding:3px 9px;border-radius:12px;text-transform:uppercase">${cfg.per}</span>
+        ${st?`<span style="font-size:10px;font-weight:700;background:${st.k==='venc'?'#C0392B':(st.k==='ok'?'#1e8a3c':(st.k==='pend'?'#c98a12':'rgba(255,255,255,.22)'))};padding:3px 9px;border-radius:12px">${st.label}</span>`:''}
+     </div>
+  </div>`;
+  if(cfg.ajuda) html+=`<div style="font-size:11px;color:var(--text-2);background:#f3f7f9;border:1px solid #dce7ec;border-radius:10px;padding:9px 11px;margin-bottom:12px"><i class="fas fa-circle-info" style="color:#1F6F8B"></i> ${cfg.ajuda}</div>`;
   if(state.role==='lorian') html+=`<div style="margin:0 0 12px">`+botaoAssinar('rt_'+key,cfg.titulo)+assinaturaHTML('rt_'+key)+`</div>`;
   if(key==='rastreab'){ const fontes=fontesRastreab();
-    html+=`<div class="card" style="margin-bottom:10px;background:#eef3df;border:1px solid #cfe0a8"><div style="font-weight:700;font-size:13px;margin-bottom:5px"><i class="fas fa-wand-magic-sparkles" style="color:#5a7a1e"></i> Gerar automático</div><div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Escolha uma produção já lançada — eu puxo as matérias-primas, fornecedor, lote, NF, validade e temperatura.</div><select id="rastreab-fonte"><option value="">— escolher produção —</option>`+fontes.map(f=>`<option value="${_esc(f.v)}">${_esc(f.label)}</option>`).join('')+`</select><button class="btn btn-primary btn-full" style="margin-top:8px" onclick="fillRastreab(document.getElementById('rastreab-fonte').value)"><i class="fas fa-bolt"></i> Puxar dados</button>${fontes.length?'':'<div style=\"font-size:11px;color:var(--text-3);margin-top:6px\">Nenhuma produção lançada ainda.</div>'}</div>`;
+    html+=`<div class="card" style="margin-bottom:12px;background:#eef3df;border:1px solid #cfe0a8"><div style="font-weight:700;font-size:13px;margin-bottom:5px"><i class="fas fa-wand-magic-sparkles" style="color:#5a7a1e"></i> Gerar automático</div><div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Escolha uma produção já lançada — eu puxo as matérias-primas, fornecedor, lote, NF, validade e temperatura.</div><select id="rastreab-fonte"><option value="">— escolher produção —</option>`+fontes.map(f=>`<option value="${_esc(f.v)}">${_esc(f.label)}</option>`).join('')+`</select><button class="btn btn-primary btn-full" style="margin-top:8px" onclick="fillRastreab(document.getElementById('rastreab-fonte').value)"><i class="fas fa-bolt"></i> Puxar dados</button>${fontes.length?'':'<div style=\"font-size:11px;color:var(--text-3);margin-top:6px\">Nenhuma produção lançada ainda.</div>'}</div>`;
   }
-  html+=`<div class="card"><div class="field" style="margin-bottom:8px"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setRTval('__data',this.value)"></div>`;
-  cfg.campos.forEach(c=>{ const v=e.vals[c.k]||'';
-    html+=`<div class="field" style="margin-bottom:8px"><label>${c.label}</label>`;
-    if(c.type==='text') html+=`<input type="text" value="${_esc(v)}" oninput="setRTval('${c.k}',this.value)">`;
-    else if(c.type==='number') html+=`<input type="text" inputmode="decimal" value="${_esc(v)}" oninput="setRTval('${c.k}',this.value)">`;
-    else if(c.type==='date') html+=`<input type="date" value="${_esc(v)}" oninput="setRTval('${c.k}',this.value)">`;
-    else if(c.type==='textarea') html+=`<textarea rows="2" oninput="setRTval('${c.k}',this.value)">${_esc(v)}</textarea>`;
-    else if(c.type==='botoes') html+=`<div style="display:flex;flex-wrap:wrap;gap:6px">`+c.opts.map(o=>`<button class="btn btn-sm" style="${v===o?'background:var(--green-dark);color:#fff;border-color:var(--green-dark)':''}" onclick="setRTtap('${c.k}','${(''+o).replace(/'/g,"\\'")}')">${o}</button>`).join('')+`</div>`;
-    html+=`</div>`;
-  });
-  html+=`<div class="field" style="margin-bottom:4px"><label>${cfg.anexo||'Anexos (opcional)'}</label>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <label class="btn btn-sm" style="cursor:pointer"><i class="fas fa-camera"></i>&nbsp;Câmera<input type="file" accept="image/*" capture="environment" style="display:none" onchange="anexoRT(this)"></label>
-      <label class="btn btn-sm" style="cursor:pointer"><i class="fas fa-paperclip"></i>&nbsp;Arquivo<input type="file" accept="image/*,application/pdf" style="display:none" onchange="anexoRT(this)"></label>
-    </div>`;
-  html+=`<div style="margin-top:6px">`+(e.anexos||[]).map((a,i)=> a.t==='image'
-      ? `<div style="display:inline-block;position:relative;margin:4px 4px 0 0"><img src="${a.d}" style="height:64px;border-radius:6px;display:block"><button class="btn btn-icon btn-sm btn-danger" style="position:absolute;top:-7px;right:-7px;padding:2px 6px" onclick="delRTanexo(${i})"><i class="fas fa-times"></i></button></div>`
-      : `<div style="display:inline-flex;align-items:center;gap:6px;background:var(--bg-2);border:1px solid var(--border);border-radius:8px;padding:5px 9px;margin:4px 4px 0 0;font-size:12px"><i class="fas fa-file-pdf" style="color:#c0392b"></i>${a.n}<button class="btn btn-icon btn-sm btn-danger" style="padding:1px 6px" onclick="delRTanexo(${i})"><i class="fas fa-times"></i></button></div>`
-    ).join('')+`</div></div>`;
-  html+=`<button class="btn btn-primary btn-full" style="margin-top:8px" onclick="saveRT('${key}')"><i class="fas fa-save"></i> Salvar registro</button></div>`;
-  html+=`<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-2);margin:16px 0 6px">Registros (${lista.length})</div>`;
-  if(!lista.length) html+=`<div style="font-size:12px;color:var(--text-3)">Nenhum registro ainda.</div>`;
+  html+=`<div style="font-size:11px;font-weight:800;letter-spacing:.5px;color:var(--text-2);text-transform:uppercase;margin:4px 2px 8px"><i class="fas fa-circle-plus" style="color:#2e7d32"></i> Novo registro</div>`;
+  html+=`<div class="card" style="padding:2px 0 12px">`;
+  html+=_rtBlock('<i class="fas fa-calendar-day"></i>','Data',`<input type="date" value="${e.data||state.today.date}" oninput="setRTval('__data',this.value)" style="width:100%">`);
+  cfg.campos.forEach((c,i)=>{ html+=_rtBlock(i+1, c.label, _rtCampoInner(c, e.vals[c.k]||'')); });
+  html+=_rtAnexosBlock(cfg,e);
+  html+=`<div style="padding:10px 14px 0"><button class="btn btn-primary btn-full" style="padding:13px" onclick="saveRT('${key}')"><i class="fas fa-save"></i> Salvar registro</button></div>`;
+  html+=`</div>`;
+  html+=`<div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:var(--text-2);margin:18px 2px 8px"><i class="fas fa-folder-open" style="color:#8e44ad"></i> Registros salvos (${lista.length})</div>`;
+  if(!lista.length) html+=`<div class="empty" style="padding:22px 0"><i class="fas fa-inbox"></i><p style="font-size:12px">Nenhum registro ainda. Preencha acima e toque em Salvar.</p></div>`;
   html+=lista.map(r=>{
     const resumo=cfg.campos.slice(0,3).map(c=> r.vals[c.k]?('<b>'+c.label+':</b> '+_esc(r.vals[c.k])):'').filter(Boolean).join(' · ');
     const ax=(r.anexos||[]).map(a=> a.t==='image'
@@ -4001,18 +4129,17 @@ function renderRT(key){
         : `<a href="${a.d}" download="${a.n}" style="font-size:11px;display:inline-block;margin:4px 8px 0 0"><i class="fas fa-file-pdf" style="color:#c0392b"></i> ${a.n}</a>`).join('');
     const canc=r.cancelado;
     const btn = moduloAssinado(key) ? `<span style="font-size:11px;color:#2e7d32"><i class="fas fa-lock"></i> assinado</span>` : (canc?'':`<button class="btn btn-icon btn-sm" style="border-color:#C0392B;color:#C0392B" title="Cancelar" onclick="cancelRTentry('${key}','${r.id}')"><i class="fas fa-ban"></i></button>`);
-    return `<div class="pkt-section" style="${canc?'opacity:.65':''}"><div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:12px;font-weight:700">${fmtD(r.data)}${canc?' · <span style=\"color:#C0392B\">CANCELADO</span>':''}</div>${btn}</div><div style="font-size:12px;color:var(--text-2);margin-top:3px;${canc?'text-decoration:line-through':''}">${resumo||'—'}</div>${canc?`<div style="font-size:11px;color:#C0392B;margin-top:2px">Cancelado por ${_esc(r.canceladoPor)} em ${_esc(r.canceladoEm)} · motivo: ${_esc(r.motivoCancel)||'—'}</div>`:''}${ax?('<div>'+ax+'</div>'):''}</div>`;
+    return `<div class="pkt-section" style="${canc?'opacity:.65':''};padding:12px 13px"><div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:12px;font-weight:700"><i class="fas fa-calendar-day" style="color:var(--text-3);font-size:11px"></i> ${fmtD(r.data)}${canc?' · <span style=\"color:#C0392B\">CANCELADO</span>':''}</div>${btn}</div><div style="font-size:12px;color:var(--text-2);margin-top:4px;${canc?'text-decoration:line-through':''}">${resumo||'—'}</div>${canc?`<div style="font-size:11px;color:#C0392B;margin-top:2px">Cancelado por ${_esc(r.canceladoPor)} em ${_esc(r.canceladoEm)} · motivo: ${_esc(r.motivoCancel)||'—'}</div>`:''}${ax?('<div>'+ax+'</div>'):''}</div>`;
   }).join('');
   document.getElementById('content').innerHTML=html;
 }
 
+
 /* ---------- MONITORAMENTO (só leitura) ---------- */
 function _monEmpty(t){ return `<div style="font-size:12px;color:var(--text-3)">${t}</div>`; }
 function renderMonitor(which){
-  let html=_voltar()+modoBanner('Monitoramento · '+(({
-    recebimento:'Recebimento (Gui)', higienizacao:'Higienização', tempequip:'Temperatura dos equipamentos',
-    agua:'Análise de água', conduta:'Conduta do colaborador', pragas:'Pragas e iscas', manutencao:'Manutenção / quebras', producao:'Produção (temperaturas)'
-  })[which]||'Monitoramento'));
+  const _monL=({recebimento:'Recebimento (Gui)',higienizacao:'Higienização',tempequip:'Temperatura dos equipamentos',agua:'Análise de água',conduta:'Conduta do colaborador',pragas:'Pragas e iscas',manutencao:'Manutenção / quebras',producao:'Produção (temperaturas)'})[which]||'Monitoramento';
+  let html=_voltar()+_regHeader(_monL,'Monitoramento · só leitura','Gui e Renata','#16a085',null);
   html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:10px"><i class="fas fa-eye"></i> Visualização (só leitura) do que Gui e Renata lançaram.</div>`;
   if(state.role==='lorian') html+=`<div style="margin:0 0 12px">`+botaoAssinar('mon_'+which,which)+assinaturaHTML('mon_'+which)+`</div>`;
 
@@ -4095,49 +4222,46 @@ function renderMonitor(which){
 }
 
 /* ---------- MENU FLÁVIA ---------- */
+// ── PAINEL DA LORIAN (RT) — agrupado por periodicidade ──
 function renderFlaviaMenu(){
-  const card=(pg,ic,tit,cod,per,cor,badge)=>`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:none;margin-bottom:8px;cursor:pointer" onclick="navigate('${pg}')">
-    <div style="width:42px;height:42px;border-radius:10px;background:${cor};display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto"><i class="fas ${ic}"></i></div>
-    <div style="flex:1"><div style="font-weight:700;font-size:14px">${tit}</div><div style="font-size:10px;color:var(--text-3)">${cod}</div>
-    <span style="display:inline-block;margin-top:3px;font-size:9px;font-weight:700;background:#e5eef2;color:#1F6F8B;padding:2px 7px;border-radius:10px">${per}</span>
-    ${badge?`<span style="display:inline-block;margin:3px 0 0 5px;font-size:9px;font-weight:700;background:${badge.bg};color:${badge.fg};padding:2px 7px;border-radius:10px">${badge.label}</span>`:''}</div>
-    <i class="fas fa-chevron-right" style="color:var(--text-3)"></i></button>`;
-  const stOf=(key)=>{ const cfg=RT_MODULOS[key]; if(!cfg||!cfg.periodo) return null; const l=((state.db.rt||{})[key]||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''))[0]; return statusPeriod(l&&l.data,cfg.periodo); };
   let html=modoBanner('Responsável Técnica — painel'); html+=respBar();
-  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:6px 0 8px">Monitoramento (visualizar)</div>`;
-  html+=card('mon_recebimento','fa-truck-ramp-box','Recebimento (Gui)','RE001/POP1','Visualizar','#16a085');
-  html+=card('mon_higienizacao','fa-spray-can-sparkles','Higienização','RE001/POP2','Diária','#16a085');
-  html+=card('mon_tempequip','fa-temperature-low','Temperatura dos equipamentos','RE002/POP6','Diária','#16a085');
-  html+=card('mon_agua','fa-droplet','Análise de água (Renata)','RE001/POP4','Mensal','#16a085');
-  html+=card('mon_conduta','fa-user-check','Conduta do colaborador','RE005/POP3','Mensal','#16a085');
-  html+=card('mon_pragas','fa-bug','Pragas e iscas','RE001/POP7','Visualizar','#16a085');
-  html+=card('mon_manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Visualizar','#16a085');
-  html+=card('mon_producao','fa-temperature-high','Produção (temperaturas)','RE/POP5-9','Visualizar','#16a085');
-  html+=card('acompanha','fa-user-clock','Acompanhamento — Gui/Renata lançaram?','Controle da RT','Diário','#e67e22');
-  html+=card('estoque_emb','fa-box-open','Estoque de embalagens/etiquetas','RE/POP1','Automático','#16a085');
-  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Meus registros (RT)</div>`;
-  html+=card('rt_fornecedores','fa-handshake','Qualificação de fornecedores','RE004/POP1','Fornecedores','#8e44ad');
-  html+=card('rt_fichasLimpeza','fa-flask','Fichas técnicas de limpeza','RE002/POP2','Produtos de limpeza','#8e44ad');
-  html+=card('rt_saudeDoenca','fa-notes-medical','Saúde — doença / atestado','RE004/POP3','A cada ocorrência','#8e44ad');
-  html+=card('rt_saudeExames','fa-stethoscope','Exames periódicos (PCMSO)','RE/POP3','Anual','#8e44ad',stOf('saudeExames'));
-  html+=card('rt_episEntrega','fa-helmet-safety','Entrega de EPIs','RE/POP3','A cada entrega','#8e44ad');
-  html+=card('rt_episFicha','fa-file-shield','Fichas técnicas dos EPIs','RE/POP3','Cadastro','#8e44ad');
-  html+=card('rt_aguaLab','fa-vial','Análise laboratorial da água','RE/POP4','Anual','#8e44ad',stOf('aguaLab'));
-  html+=card('rt_produtoAcabado','fa-microscope','Análise do produto acabado','RE003/POP5','Anual','#8e44ad',stOf('produtoAcabado'));
-  html+=card('rt_calibracao','fa-ruler-combined','Calibração termômetros/balanças','RE002/POP6','Anual','#8e44ad',stOf('calibracao'));
-  html+=card('rt_dedetizacao','fa-bug-slash','Dedetização / desratização','RE/POP7','~4 meses','#8e44ad',stOf('dedetizacao'));
-  html+=card('rt_logisticaReversa','fa-recycle','Logística reversa','RE001/POP8','Anual','#8e44ad',stOf('logisticaReversa'));
-  html+=card('rt_rastreab','fa-magnifying-glass-chart','Simulação de rastreabilidade','RE004/POP9','A cada simulação','#8e44ad');
-  html+=card('rt_naoConf','fa-triangle-exclamation','Não conformidades','RE007/POP9','A cada ocorrência','#8e44ad');
-  html+=card('rt_recall','fa-rotate-left','Recolhimento / recall','RE005/POP9','A cada ocorrência','#8e44ad');
-  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Fiscalização</div>`;
-  html+=card('fiscalprev','fa-clipboard-check','Prévia da fiscalização (MAPA)','Termo de Fiscalização BPF','Ver como o fiscal vê','#37474F');
-  html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Tratativas & Auditoria</div>`;
-  html+=card('planos','fa-clipboard-list','Planos de ação (5W2H)','Não conformidades','Tratativas','#8e44ad');
-  html+=card('auditoria','fa-list-check','Trilha de auditoria','Quem fez o quê, quando','Só leitura','#455a64');
-  html+=`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:none;margin-bottom:8px;cursor:pointer" onclick="baixarBackup()"><div style="width:42px;height:42px;border-radius:10px;background:#455a64;display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto"><i class="fas fa-download"></i></div><div style="flex:1"><div style="font-weight:700;font-size:14px">Baixar backup dos dados</div><div style="font-size:10px;color:var(--text-3)">Cópia .json datada p/ retenção</div></div><i class="fas fa-chevron-right" style="color:var(--text-3)"></i></button>`;
+  html+=_secHeader('Monitorar (Gui e Renata)','fa-eye','#16a085');
+  html+=`<div style="font-size:11px;color:var(--text-3);margin:-4px 2px 8px"><i class="fas fa-lock-open"></i> Só leitura do que a equipe lançou.</div>`;
+  html+=_menuCard('mon_producao','fa-temperature-high','Produção — temperaturas','RE/POP5-9','A cada produção','producao','#16a085',null);
+  html+=_menuCard('mon_recebimento','fa-truck-ramp-box','Recebimento (Gui)','RE001/POP1','A cada entrega','ocorrencia','#16a085',null);
+  html+=_menuCard('mon_higienizacao','fa-spray-can-sparkles','Higienização','RE001/POP2','Diário','diario','#16a085',null);
+  html+=_menuCard('mon_tempequip','fa-temperature-low','Temperatura dos equipamentos','RE002/POP6','Diário','diario','#16a085',null);
+  html+=_menuCard('mon_agua','fa-droplet','Análise de água (Renata)','RE001/POP4','Mensal','mensal','#16a085',null);
+  html+=_menuCard('mon_conduta','fa-user-check','Conduta do colaborador','RE005/POP3','Mensal','mensal','#16a085',null);
+  html+=_menuCard('mon_pragas','fa-bug','Pragas e iscas','RE001/POP7','Quando ocorrer','ocorrencia','#16a085',null);
+  html+=_menuCard('mon_manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Quando ocorrer','ocorrencia','#16a085',null);
+  html+=_menuCard('acompanha','fa-user-clock','Acompanhamento — a equipe lançou?','Controle da RT','Diário','diario','#e67e22',null);
+  html+=_menuCard('estoque_emb','fa-box-open','Estoque de embalagens/etiquetas','RE/POP1','Automático','auto','#16a085',null);
+  html+=_secHeader('Meus registros — quando ocorrer','fa-bolt','#a9561a');
+  html+=_menuCard('rt_fornecedores','fa-handshake','Qualificação de fornecedores','RE004/POP1','Novo fornecedor','ocorrencia','#8e44ad',_rtStatus('fornecedores'));
+  html+=_menuCard('rt_fichasLimpeza','fa-flask','Fichas técnicas de limpeza','RE002/POP2','Novo produto','ocorrencia','#8e44ad',_rtStatus('fichasLimpeza'));
+  html+=_menuCard('rt_saudeDoenca','fa-notes-medical','Saúde — doença / atestado','RE004/POP3','Quando ocorrer','ocorrencia','#8e44ad',_rtStatus('saudeDoenca'));
+  html+=_menuCard('rt_episEntrega','fa-helmet-safety','Entrega de EPIs','RE/POP3','A cada entrega','ocorrencia','#8e44ad',_rtStatus('episEntrega'));
+  html+=_menuCard('rt_episFicha','fa-file-shield','Fichas técnicas dos EPIs','RE/POP3','Cadastro','ocorrencia','#8e44ad',_rtStatus('episFicha'));
+  html+=_menuCard('rt_rastreab','fa-magnifying-glass-chart','Simulação de rastreabilidade','RE004/POP9','A cada simulação','ocorrencia','#8e44ad',_rtStatus('rastreab'));
+  html+=_menuCard('rt_naoConf','fa-triangle-exclamation','Não conformidades','RE007/POP9','Quando ocorrer','ocorrencia','#8e44ad',_rtStatus('naoConf'));
+  html+=_menuCard('rt_recall','fa-rotate-left','Recolhimento / recall','RE005/POP9','Quando ocorrer','ocorrencia','#8e44ad',_rtStatus('recall'));
+  html+=_secHeader('Meus registros — anual / periódico','fa-calendar-check','#1F6F8B');
+  html+=_menuCard('rt_saudeExames','fa-stethoscope','Exames periódicos (PCMSO)','RE/POP3','Anual','anual','#8e44ad',_rtStatus('saudeExames'));
+  html+=_menuCard('rt_aguaLab','fa-vial','Análise laboratorial da água','RE/POP4','Anual','anual','#8e44ad',_rtStatus('aguaLab'));
+  html+=_menuCard('rt_produtoAcabado','fa-microscope','Análise do produto acabado','RE003/POP5','Anual','anual','#8e44ad',_rtStatus('produtoAcabado'));
+  html+=_menuCard('rt_calibracao','fa-ruler-combined','Calibração termômetros/balanças','RE002/POP6','Anual','anual','#8e44ad',_rtStatus('calibracao'));
+  html+=_menuCard('rt_dedetizacao','fa-bug-slash','Dedetização / desratização','RE/POP7','~4 meses','anual','#8e44ad',_rtStatus('dedetizacao'));
+  html+=_menuCard('rt_logisticaReversa','fa-recycle','Logística reversa','RE001/POP8','Anual','anual','#8e44ad',_rtStatus('logisticaReversa'));
+  html+=_secHeader('Fiscalização','fa-clipboard-check','#37474F');
+  html+=_menuCard('fiscalprev','fa-clipboard-check','Prévia da fiscalização (MAPA)','Termo de Fiscalização BPF','Ver como o fiscal vê','auto','#37474F',null);
+  html+=_secHeader('Tratativas & auditoria','fa-list-check','#455a64');
+  html+=_menuCard('planos','fa-clipboard-list','Planos de ação (5W2H)','Não conformidades','Tratativas','auto','#8e44ad',null);
+  html+=_menuCard('auditoria','fa-list-check','Trilha de auditoria','Quem fez o quê, quando','Só leitura','auto','#455a64',null);
+  html+=`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:8px;cursor:pointer;padding:12px 13px" onclick="baixarBackup()"><div style="width:44px;height:44px;border-radius:12px;background:#455a64;display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto;font-size:17px"><i class="fas fa-download"></i></div><div style="flex:1"><div style="font-weight:700;font-size:14px">Baixar backup dos dados</div><div style="font-size:10px;color:var(--text-3);margin-top:2px">Cópia .json datada p/ retenção</div></div><i class="fas fa-chevron-right" style="color:var(--text-3)"></i></button>`;
   document.getElementById('content').innerHTML=html;
 }
+
 
 /* ============================================================
    ASSINATURA DA RT (Lorian) + VISÃO DE FISCALIZAÇÃO (MAPA)
@@ -4328,7 +4452,7 @@ function renderFiscalRTlist(key){
   const cfg=RT_MODULOS[key]; if(!cfg) return renderFiscal();
   const lista=((state.db.rt||{})[key]||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''));
   let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('menu')"><i class="fas fa-arrow-left"></i> Fiscalização</button>`;
-  html+=modoBanner(cfg.pop+' · '+cfg.titulo);
+  html+=_regHeader(cfg.titulo,cfg.pop+' · '+cfg.cod,cfg.per,'#1f3a5f',null);
   html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:8px"><b>${cfg.cod}</b> · ${cfg.ajuda}</div>`;
   html+=assinaturaHTML('rt_'+key);
   html+=`<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-2);margin:10px 0 6px">Registros (${lista.length})</div>`;
@@ -4551,20 +4675,32 @@ function renderCarnes(){
 }
 function renderComidasRenata(){
   const hist=(state.db.history||[]);
+  const today=state.today.date||todayStr();
   let html=modoBanner('Temperaturas do cozimento das comidas');
-  html+=`<div class="card-title" style="margin:2px 0 10px;font-size:16px">Comidas — preencher temperaturas</div>`;
-  if(!hist.length){ html+=`<div class="empty"><i class="fas fa-history"></i><p>Nenhuma produção de comida lançada ainda. O Gui lança a produção e ela aparece aqui pra você preencher.</p></div>`; }
-  else {
-    const sorted=[...hist].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-    html+=sorted.map(h=>{ const n=Object.keys(h.temps||{}).length;
-      return `<div class="pkt-section" style="display:flex;justify-content:space-between;align-items:center">
-        <div><div style="font-weight:700;font-size:13px">${h.dateStr||h.date}</div>
-        <div style="font-size:11px;color:var(--text-2)">${(h.recipes||[]).slice(0,2).join(' · ')}${(h.recipes||[]).length>2?' …':''}${n?` &nbsp;·&nbsp; <span style="color:#2e7d32;font-weight:700">✓ ${n} temp.</span>`:''}</div></div>
-        <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="fillComidaTemps('${h.id}')"><i class="fas fa-temperature-high"></i> Preencher</button>
-      </div>`; }).join('');
-  }
+  html+=`<button class="btn btn-full" style="margin:2px 0 8px;background:#e8f1fb;color:#1b5fa8;border-color:#bcd6f0;font-weight:700" onclick="loadData()"><i class="fas fa-rotate"></i> Atualizar (puxar a produção do Gui)</button>`;
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Assim que o Gui lança a produção do dia, ela aparece aqui pra você medir. Se não aparecer, toque em <b>Atualizar</b> — é preciso estar no mesmo login do Drive do Gui.</div>`;
+  if(!hist.length){ html+=`<div class="empty"><i class="fas fa-history"></i><p>Nenhuma produção de comida lançada ainda. O Gui lança a produção e ela aparece aqui pra você preencher.</p></div>`; document.getElementById('content').innerHTML=html; return; }
+  const sorted=[...hist].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const dOf=h=>Math.round((new Date(today+'T00:00:00')-new Date(((h.date)||'1970-01-01')+'T00:00:00'))/86400000);
+  const lastDate=sorted[0].date||''; const daysOld=lastDate?dOf(sorted[0]):999;
+  if(daysOld>2){ html+=`<div style="background:#FFF8E1;border:1.5px solid #F9A825;border-radius:10px;padding:10px 12px;font-size:12px;color:#795548;margin-bottom:10px"><i class="fas fa-triangle-exclamation" style="color:#F57F17"></i> A produção mais recente aqui é de <b>${fmtD(lastDate)}</b> (${daysOld} dias atrás). Se o Gui já lançou algo mais novo, toque em <b>Atualizar</b> acima. Se mesmo assim não vier, o Gui pode estar em outro login do Drive.</div>`; }
+  const card=h=>{ const n=Object.keys(h.temps||{}).length; const d=dOf(h); const isToday=d===0, isYest=d===1;
+    const chip = n?`<span style="font-size:10px;font-weight:700;background:#e7f4e7;color:#2e7d32;padding:3px 8px;border-radius:12px"><i class="fas fa-circle-check"></i> ${n} temp. preenchida(s)</span>`:`<span style="font-size:10px;font-weight:700;background:#fdecea;color:#C0392B;padding:3px 8px;border-radius:12px"><i class="fas fa-clock"></i> falta medir</span>`;
+    const flag = isToday?`<span style="font-size:10px;font-weight:800;background:#1b5fa8;color:#fff;padding:3px 8px;border-radius:12px">HOJE</span>`:(isYest?`<span style="font-size:10px;font-weight:800;background:#5a7a1e;color:#fff;padding:3px 8px;border-radius:12px">ONTEM</span>`:'');
+    return `<button class="pkt-section" style="display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--border);cursor:pointer;padding:12px 13px" onclick="fillComidaTemps('${h.id}')">
+      <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${h.dateStr||fmtD(h.date)} ${flag}</div>
+      <div style="font-size:11px;color:var(--text-2);margin:3px 0 6px">${(h.recipes||[]).slice(0,2).join(' · ')}${(h.recipes||[]).length>2?' …':''}</div>
+      <div>${chip}</div></div>
+      <span class="btn btn-primary btn-sm" style="white-space:nowrap;pointer-events:none;flex:0 0 auto"><i class="fas fa-temperature-high"></i> Preencher</span>
+    </button>`; };
+  const recentes=sorted.filter(h=>{ const d=dOf(h); return d>=0&&d<=2; });
+  const antigas=sorted.filter(h=>recentes.indexOf(h)<0);
+  if(recentes.length){ html+=`<div style="font-size:11px;font-weight:800;letter-spacing:.5px;color:#1b5fa8;text-transform:uppercase;margin:10px 2px 8px"><i class="fas fa-bolt"></i> Produção recente — medir agora</div>`; html+=recentes.map(card).join(''); }
+  else { html+=`<div style="font-size:11px;font-weight:800;letter-spacing:.5px;color:var(--text-3);text-transform:uppercase;margin:10px 2px 8px">Nenhuma produção nos últimos 2 dias</div>`; }
+  if(antigas.length){ html+=`<div style="font-size:11px;font-weight:800;letter-spacing:.5px;color:var(--text-3);text-transform:uppercase;margin:16px 2px 8px">Produções anteriores</div>`; html+=antigas.slice(0,30).map(card).join(''); }
   document.getElementById('content').innerHTML=html;
 }
+
 
 function allPetiscoProducts(){
   const map={};
@@ -5215,22 +5351,31 @@ function gerarRelatorioPeriodo(){
 }
 
 // ── INIT ──────────────────────────────────────────────────
+try{ const _cp=new URLSearchParams(location.search).get('central'); if(_cp){ localStorage.setItem('petnaturau-central', decodeURIComponent(_cp)); } }catch(e){}
 state.role = getModo();
 state.page = (state.role==='renata'||state.role==='lorian'||state.role==='fiscal') ? 'menu' : 'producao';
-const gotToken = checkAuthCallback();
-if (gotToken) {
+try{ history.replaceState(null,'',location.pathname+location.hash); }catch(e){}
+if (getCentral()) {
+  state.driveToken='central';
+  const _ab=document.getElementById('auth-btn'); if(_ab) _ab.className='auth-btn connected';
+  const _al=document.getElementById('auth-label'); if(_al) _al.textContent='Central ✓';
   loadData();
 } else {
-  const raw = localStorage.getItem('petnaturau-db');
-  if (raw) {
-    state.driveToken = 'local';
-    document.getElementById('auth-btn').className = 'auth-btn connected';
-    document.getElementById('auth-label').textContent = 'Local ✓';
-    state.db = JSON.parse(raw);
-    ensureDbShape();
-    render();
+  const gotToken = checkAuthCallback();
+  if (gotToken) {
+    loadData();
   } else {
-    render(); // mostra tela de boas-vindas
+    const raw = localStorage.getItem('petnaturau-db');
+    if (raw) {
+      state.driveToken = 'local';
+      document.getElementById('auth-btn').className = 'auth-btn connected';
+      document.getElementById('auth-label').textContent = 'Local ✓';
+      state.db = JSON.parse(raw);
+      ensureDbShape();
+      render();
+    } else {
+      render(); // mostra tela de boas-vindas
+    }
   }
 }
 </script>
