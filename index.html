@@ -9,6 +9,8 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <style>
 @font-face {
   font-family: 'Coolvetica';
@@ -278,7 +280,17 @@ input:focus, select:focus, textarea:focus { border-color: var(--green-dark); bac
   .recipe-grid { grid-template-columns: repeat(4, 1fr); }
 }
 
-@media print { body { font-size: 11px; } .bottom-nav, .topbar, .no-print { display: none !important; } }
+#etiqueta-print { display:none; }
+#scan-overlay { position:fixed; inset:0; background:rgba(0,0,0,.92); z-index:400; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+#scan-overlay video { width:92%; max-width:420px; border-radius:14px; }
+@media print {
+  body.printing-etiqueta > *:not(#etiqueta-print) { display:none !important; }
+  body.printing-etiqueta #etiqueta-print { display:block !important; text-align:center; font-family:'DM Mono', monospace; color:#000; }
+  body.printing-etiqueta #etiqueta-print img { width:40mm; height:40mm; }
+  body.printing-etiqueta #etiqueta-print .el { font-size:11px; line-height:1.35; margin-top:1mm; }
+  body.printing-etiqueta #etiqueta-print .eb { font-weight:bold; font-size:13px; }
+}
+@media print { body:not(.printing-etiqueta) { font-size: 11px; } .bottom-nav, .topbar, .no-print { display: none !important; } }
 </style>
 </head>
 <body>
@@ -572,6 +584,8 @@ function ensureDbShape(){
   if(!state.db.calibracoes) state.db.calibracoes=[];
   if(!state.db.residuos) state.db.residuos=[];
   if(!state.db.higienePessoal) state.db.higienePessoal=[];
+  if(!state.db.aguaReg) state.db.aguaReg=[];
+  if(!state.db.carnesCozidas) state.db.carnesCozidas=[];
 }
 
 async function saveData() {
@@ -621,6 +635,12 @@ function render() {
   if (state.page==='usuarios') return renderUsuarios();
   if (state.page==='bpf') return renderBPF();
   if (state.page==='tarefas') return renderTarefas();
+  if (state.page==='agua') return renderAgua();
+  if (state.page==='aguacloro') return renderAguaCloro();
+  if (state.page==='aguacopasa') return renderAguaCopasa();
+  if (state.page==='aguamicro') return renderAguaMicro();
+  if (state.page==='aguacaixa') return renderAguaCaixa();
+  if (state.page==='cozimento') return renderCozimento();
   if (state.role!=='fiscal' && (!getResp() || state.page==='identificacao')) return renderIdentificacao();
   if (state.role!=='fiscal' && state.page==='planos') return renderPlanos();
   if (state.role!=='fiscal' && state.page==='plano_novo') return renderPlanoForm();
@@ -628,6 +648,7 @@ function render() {
     if (state.page==='comidas') return renderComidasRenata();
     if (state.page==='petiscos') return renderPetiscos();
     if (state.page==='carnes') return renderCarnes();
+    if (state.page==='cozimento') return renderCozimento();
     if (state.page==='higienizacao') return renderHigienizacao();
     if (state.page==='preop') return renderPreop();
     if (state.page==='higpessoal') return renderHigPessoal();
@@ -643,6 +664,10 @@ function render() {
     if (state.page==='relmensal') return renderRelatorioMensal();
     if (state.page==='conduta') return renderConduta();
     if (state.page==='agua') return renderAgua();
+    if (state.page==='aguacloro') return renderAguaCloro();
+    if (state.page==='aguacopasa') return renderAguaCopasa();
+    if (state.page==='aguamicro') return renderAguaMicro();
+    if (state.page==='aguacaixa') return renderAguaCaixa();
     if (state.page==='tempequip') return renderTempEquip();
     if (state.page==='manutencao') return renderManutencao();
     if (state.page==='pragas') return renderPragas();
@@ -3517,6 +3542,34 @@ function _tabela2(tipo,tempStr){
   return null; // ambiente: sem faixa de temperatura
 }
 function _tipoFaixa(tipo){ const t=RECEB_TIPOS.find(x=>x.k===tipo); return t?t.faixa:'ambiente'; }
+// legenda visível da Tabela 2 (faixas de aceitação), destacando a faixa da temperatura digitada
+const _TAB2_LEG={
+  carne_cong:{tit:'Carne congelada',linhas:[['≤ −12 °C','Aceitar','aceito'],['−11,9 a 0 °C','Aceitar com ação — usar primeiro','aceito_acao'],['0 a 10 °C','Aceitar com ação — cozinhar em 24 h','aceito_acao'],['> 10 °C','Recusar','recusado']]},
+  carne_resf:{tit:'Carne resfriada',linhas:[['≤ 7 °C','Aceitar','aceito'],['7,1 a 14,9 °C','Aceitar com ação — usar em 3 dias','aceito_acao'],['≥ 15 °C','Recusar','recusado']]},
+  pescado:{tit:'Pescado',linhas:[['≤ 3 °C','Aceitar','aceito'],['3,1 a 9,9 °C','Aceitar com ação — cozinhar no dia','aceito_acao'],['≥ 10 °C','Recusar','recusado']]}
+};
+function _tabela2Legenda(tipo, tempStr){
+  const L=_TAB2_LEG[tipo]; if(!L) return '';
+  const t2=_tabela2(tipo,tempStr); const t=parseFloat((''+(tempStr||'')).replace(',','.'));
+  // decide qual linha corresponde à temperatura digitada (pela decisão + ordem)
+  let activeIdx=-1;
+  if(t2 && !isNaN(t)){
+    if(tipo==='carne_cong'){ activeIdx = t<=-12?0 : (t<=0?1 : (t<=10?2:3)); }
+    else if(tipo==='carne_resf'){ activeIdx = t<=7?0 : (t<=14.9?1:2); }
+    else if(tipo==='pescado'){ activeIdx = t<=3?0 : (t<=9.9?1:2); }
+  }
+  let h=`<div style="margin-top:8px;border:1px solid var(--border);border-radius:10px;overflow:hidden">
+    <div style="background:var(--panel);font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-2);padding:6px 10px">Tabela de temperatura — ${L.tit}</div>`;
+  L.linhas.forEach((ln,i)=>{ const cor=_decCor[ln[2]]; const on=i===activeIdx;
+    h+=`<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:11.5px;border-top:1px solid var(--border);${on?('background:'+cor+'1f;font-weight:700'):''}">
+      <span style="min-width:78px;font-weight:700;color:${cor}">${ln[0]}</span>
+      <span style="flex:1;color:${on?cor:'var(--text-2)'}">${ln[1]}</span>
+      ${on?`<i class="fas fa-arrow-left" style="color:${cor}"></i>`:''}</div>`;
+  });
+  h+=`</div>`;
+  return h;
+}
+
 // decisão sugerida a partir de temperatura + respostas "Não"
 function _recebSugestao(e){
   const tipo=e.tipoProduto;
@@ -3555,7 +3608,7 @@ function saveReceb(){
     motivo:(e.motivo||'').trim(), acao:(e.acao||'').trim(), acaoCumprida:e.acaoCumprida||'',
     sif:(e.sif||'').trim(), rastreabilidade:(e.rastreabilidade||'').trim(),
     condGeral:e.condGeral||'', quantidade:(e.quantidade||'').toString().trim(),
-    obs:(e.obs||'').trim(), fotos:(e.fotos||[]).filter(Boolean), responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR') });
+    obs:(e.obs||'').trim(), volumes:(e.volumes||'').toString().trim(), fotos:(e.fotos||[]).filter(Boolean), responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR') });
   logAudit('recebimento', produto+' — '+_decLbl[decisao]); saveData(); toast('✅ Recebimento salvo: '+produto+' ('+_decLbl[decisao]+')');
   state.recebEdit=null; render();
 }
@@ -3575,6 +3628,7 @@ function renderRecebimento(){
   let html=`<div class="card-title" style="margin-bottom:12px;font-size:17px;font-family:'Coolvetica','DM Sans',sans-serif">Recebimento (RE001/POP1 Rev04)</div>`;
   html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#fdf0e3;color:#b05600;border-color:#f0cfa0;font-weight:700" onclick="navigate('invgui')"><i class="fas fa-boxes-stacked"></i> Inventário da semana (o que tem em estoque)</button>`;
   html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#eef4f6;color:#1F6F8B;border-color:#bcd;font-weight:700" onclick="navigate('cadastros')"><i class="fas fa-folder-open"></i> Fornecedores e cadastros</button>`;
+  html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#fbeceb;color:#C0392B;border-color:#f0c8c3;font-weight:700" onclick="navigate('cozimento')"><i class="fas fa-fire-burner"></i> Cozimento de carnes (QR)</button>`;
   html+=`<div class="card">
     <div class="field" style="margin-bottom:10px"><label>Tipo de recebimento</label>
       <div style="display:flex;gap:8px">
@@ -3630,6 +3684,8 @@ function renderRecebimento(){
       html+=`<div style="font-size:11px;font-weight:800;color:var(--text-2);margin:14px 0 2px;text-transform:uppercase;letter-spacing:.4px">4 · Temperatura (6.4.5)</div>
       <div class="row2"><div class="field" style="margin-bottom:0"><label>Temperatura exata (°C)</label><input type="text" inputmode="decimal" placeholder="Ex: −14,3" value="${v('temp')}" oninput="setRecebEdit('temp',this.value);setTimeout(()=>{},0)" onchange="render()"></div>
       <div class="field" style="margin-bottom:0"><label>Peso recebido (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 30" value="${v('peso')}" oninput="setRecebEdit('peso',this.value)"></div></div>`;
+      html+=`<div class="field" style="margin-top:8px"><label>Nº de volumes (caixas) — para o QR</label><input type="text" inputmode="numeric" placeholder="Ex: 4" value="${v('volumes')}" oninput="setRecebEdit('volumes',this.value)"></div>`;
+      html+=_tabela2Legenda(tipoProduto, e.temp);
       if(t2){ html+=`<div style="margin-top:8px;background:${_decCor[t2.d]}1a;border:1px solid ${_decCor[t2.d]};color:${_decCor[t2.d]};border-radius:10px;padding:9px 12px;font-size:12.5px;font-weight:700"><i class="fas fa-temperature-half"></i> ${_decLbl[t2.d]} — ${t2.msg}</div>`; }
     } else {
       html+=`<div class="row2" style="margin-top:10px"><div class="field" style="margin-bottom:0"><label>Peso/quantidade</label><input type="text" inputmode="decimal" placeholder="Ex: 30" value="${v('peso')}" oninput="setRecebEdit('peso',this.value)"></div>
@@ -3669,6 +3725,7 @@ function renderRecebimento(){
       <div style="display:flex;justify-content:space-between;align-items:flex-start"><div class="pkt-name" style="margin:0">${r.produto} <span class="badge" style="font-size:9px;background:${dc}1f;color:${dc}">${dl}</span></div>
       <button class="btn btn-icon btn-sm btn-danger" onclick="delReceb('${r.id}')"><i class="fas fa-trash-alt"></i></button></div>
       <div style="font-size:12px;color:var(--text-2);margin-top:4px">${r.fornecedor||''}${r.fornecedor?' · ':''}Lote ${r.lote||'—'}${r.nf?(' · NF '+r.nf):''}${r.temp?(' · '+r.temp+'°C'):''}<br>Receb. ${(r.data||'').split('-').reverse().join('/')}${r.validade?(' · Val. '+(r.validade.split('-').reverse().join('/'))):''}${r.saldo?(' · '+r.saldo+(r.tipo==='emb'?' un':' kg')):''}${r.motivo?('<br><span style="color:'+dc+'">NC: '+r.motivo+'</span>'):''}${r.acao?(' · Ação: '+r.acao):''}${r.responsavel?('<br>por '+r.responsavel):''}</div>
+      ${/carne|pescado/.test(r.tipoProduto||'')?`<button class="btn btn-sm" style="margin-top:8px" onclick="etiquetaCrua('${r.id}')"><i class="fas fa-qrcode"></i> Etiqueta QR da caixa</button>`:''}
     </div>`; }).join(''); }
   document.getElementById('content').innerHTML=html;
 }
@@ -3966,17 +4023,17 @@ function renderRenataMenu(){
   html+=_menuCard('proddia','fa-clipboard-list','Produção do dia (do Gui)','Lista de produção','A cada produção','producao','#5a7a1e',null);
   html+=_menuCard('comidas','fa-utensils','Comidas — temperaturas','RE/POP5-9','A cada produção','producao','#b5cd5a',_renataStatus('comidas'));
   html+=_menuCard('petiscos','fa-bone','Petiscos / mastigáveis','RE/POP5-9','A cada produção','producao','#e0a93a',_renataStatus('petiscos'));
+  html+=_menuCard('cozimento','fa-fire-burner','Cozimento de carnes (QR + rendimento)','POP produção','A cada cozimento','producao','#C0392B',null);
   html+=_secHeader('Diário','fa-sun','#1b5fa8');
   html+=_menuCard('tempequip','fa-temperature-low','Temperatura dos equipamentos','RE002/POP6','Diário','diario','#3498db',_renataStatus('tempequip'));
-  html+=_menuCard('higpessoal','fa-hand-sparkles','Higiene pessoal (check de entrada)','RE/POP3','Diário — ao chegar','diario','#8e44ad',_statusTarefaChip('higpessoal'));
-  html+=_menuCard('preop','fa-circle-check','Inspeção pré-operacional (liberar produção)','RE003/POP2','Diário','diario','#1b7a3c',null);
+  html+=_menuCard('higpessoal','fa-hand-sparkles','Higiene pessoal / conduta (ao chegar)','RE/POP3','Diário — ao chegar','diario','#8e44ad',_statusTarefaChip('higpessoal'));
+  html+=_menuCard('preop','fa-circle-check','Higienização — fim do expediente','RE003/POP2','Diário — ao fechar','diario','#1b7a3c',_statusTarefaChip('preop'));
   html+=_menuCard('higienizacao','fa-spray-can-sparkles','Higienização (cronograma)','RE001/POP2','Conforme cronograma','diario','#2e7d32',_renataStatus('higienizacao'));
   html+=_secHeader('Semanal (toda sexta)','fa-calendar-week','#4e6a1a');
   html+=_menuCard('carnes','fa-drumstick-bite','Carnes de sexta','RE002/POP5-9','Toda sexta','semanal','#C0392B',null);
   html+=_menuCard('inventario','fa-boxes-stacked','Inventário','RE/POP1','Toda sexta','semanal','#d35400',_renataStatus('inventario'));
   html+=_secHeader('Mensal','fa-calendar-days','#7b2fb0');
-  html+=_menuCard('conduta','fa-user-check','Conduta/higiene do colaborador','RE005/POP3','Mensal','mensal','#8e44ad',_renataStatus('conduta'));
-  html+=_menuCard('agua','fa-droplet','Análise de água','RE001/POP4','Quinzenal','mensal','#2980b9',_renataStatus('agua'));
+  html+=_menuCard('agua','fa-droplet','Análises de água (programação do ano)','POP4','Cada uma na sua frequência','mensal','#2980b9',null);
   html+=_menuCard('manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Mensal / quebra','mensal','#607d8b',null);
   html+=_secHeader('Quando ocorrer','fa-triangle-exclamation','#a9561a');
   html+=_menuCard('pragas','fa-bug','Constatação de pragas e iscas','RE001/POP7','A cada ocorrência','ocorrencia','#795548',null);
@@ -4007,7 +4064,7 @@ function renderHigienizacao(){
   const dia=(state.today.date||'').slice(8,10);
   let html=_voltar()+_regHeader('Higienização — cronograma por frequência','RE001/POP2 Rev06','Conforme cronograma','#2e7d32',_renataStatus('higienizacao'));
   html+=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-    <button class="btn btn-sm" style="flex:1;min-width:150px;background:#eafaef;border-color:#2e7d32;color:#2e7d32;font-weight:700" onclick="navigate('preop')"><i class="fas fa-circle-check"></i> Inspeção pré-operacional (liberar produção)</button>
+    <button class="btn btn-sm" style="flex:1;min-width:150px;background:#eafaef;border-color:#2e7d32;color:#2e7d32;font-weight:700" onclick="navigate('preop')"><i class="fas fa-circle-check"></i> Higienização — fim do expediente</button>
     <button class="btn btn-sm" style="flex:1;min-width:150px" onclick="navigate('prodlimp')"><i class="fas fa-bottle-droplet"></i> Produtos de limpeza / FISPQ</button></div>`;
   html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:6px">Marque cada item <b style="color:#2e7d32">Limpo</b> ou <b style="color:#C0392B">Precisa refazer</b>. No "precisa refazer", registre o <b>motivo</b> e uma <b>foto</b>. Quem está registrando: <b>${getResp()||'—'}</b>. Mês: ${mk.split('-').reverse().join('/')}</div>`;
   HIG_CRONOGRAMA.forEach(g=>{
@@ -4043,9 +4100,8 @@ function renderHigienizacao(){
 const PREOP_ITENS=[
   'Bancadas limpas e higienizadas?',
   'Piso, ralos e pias limpos?',
-  'Lixeiras vazias e limpas?',
-  'Utensílios sem trincas e higienizados?',
-  'Solução clorada preparada (concentração correta)?'
+  'Lixeiras vazias?',
+  'Utensílios higienizados?'
 ];
 function setPreop(i,val){ if(!state.preopEdit) state.preopEdit={itens:{}}; if(i==='_obs') state.preopEdit.obs=val; else { state.preopEdit.itens[i]=val; } render(); }
 function salvarPreop(liberado){
@@ -4053,19 +4109,19 @@ function salvarPreop(liberado){
   const faltam=PREOP_ITENS.filter((_,i)=>!it[i]);
   if(faltam.length){ toast('⚠️ Responda os '+PREOP_ITENS.length+' itens'); return; }
   const algumNao=PREOP_ITENS.some((_,i)=>it[i]==='nao');
-  if(algumNao && liberado){ toast('⚠️ Tem item "Não" — corrija antes de liberar'); return; }
+  if(algumNao && liberado){ toast('⚠️ Tem item "Não" — higienize antes de fechar'); return; }
   if(!state.db.inspecaoPreOp) state.db.inspecaoPreOp=[];
   state.db.inspecaoPreOp.push({ id:'pre'+Date.now(), data:e.data||state.today.date, itens:it, obs:(e.obs||'').trim(), liberado:!!liberado, responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR') });
-  logAudit('inspeção pré-operacional', (liberado?'LIBERADO':'NÃO liberado')+' — '+fmtD(e.data||state.today.date));
-  saveData(); toast(liberado?'✅ Produção liberada':'⚠️ Registrado (não liberado)'); state.preopEdit=null; navigate('menu');
+  logAudit('higienização fim do dia', (liberado?'OK':'COM PENDÊNCIA')+' — '+fmtD(e.data||state.today.date));
+  saveData(); toast(liberado?'✅ Higienização do dia confirmada':'⚠️ Registrado (com pendência)'); state.preopEdit=null; navigate('menu');
 }
 function renderPreop(){
   const e=state.preopEdit||{itens:{}}; const it=e.itens||{};
   const algumNao=PREOP_ITENS.some((_,i)=>it[i]==='nao');
   const todos=PREOP_ITENS.every((_,i)=>it[i]);
-  let html=_voltar()+_regHeader('Inspeção pré-operacional','RE003/POP2','Diário — antes de produzir','#1b7a3c',null);
+  let html=_voltar()+_regHeader('Higienização — fim do expediente','RE003/POP2','Diário — ao fechar','#1b7a3c',null);
   html+=`<div class="card"><div class="field" style="margin-bottom:8px"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setPreop('_data',this.value)"></div>
-    <div style="font-size:12px;color:var(--text-2);margin-bottom:4px">Antes de começar a produção, confira os 5 pontos. Só libere se tudo estiver <b style="color:#1b7a3c">Sim</b>.</div>`;
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:4px">No fim do expediente, confira se tudo ficou limpo para o dia seguinte. Confirme só se estiver tudo <b style="color:#1b7a3c">Sim</b>.</div>`;
   PREOP_ITENS.forEach((q,i)=>{ const cur=it[i]||'';
     html+=`<div style="margin-top:10px"><div style="font-size:13px;font-weight:600;margin-bottom:5px">${i+1}. ${q}</div>
       <div style="display:flex;gap:8px">
@@ -4074,14 +4130,14 @@ function renderPreop(){
       </div></div>`;
   });
   html+=`<div class="field" style="margin-top:12px"><label>Observações</label><input type="text" placeholder="Opcional" value="${_esc(e.obs||'')}" oninput="setPreop('_obs',this.value)"></div>`;
-  if(algumNao){ html+=`<div style="margin-top:10px;background:#fbebe9;border:1px solid #C0392B;color:#C0392B;border-radius:10px;padding:9px 12px;font-size:12px;font-weight:600"><i class="fas fa-triangle-exclamation"></i> Tem item "Não" — higienize/corrija e refaça a inspeção antes de liberar.</div>
-    <button class="btn btn-full" style="margin-top:10px;border-color:#C0392B;color:#C0392B;font-weight:700" onclick="salvarPreop(false)"><i class="fas fa-save"></i> Registrar (não liberado)</button>`; }
-  else { html+=`<button class="btn btn-primary btn-full" style="margin-top:12px;${todos?'':'opacity:.6'}" onclick="salvarPreop(true)"><i class="fas fa-circle-check"></i> Liberar produção</button>`; }
+  if(algumNao){ html+=`<div style="margin-top:10px;background:#fbebe9;border:1px solid #C0392B;color:#C0392B;border-radius:10px;padding:9px 12px;font-size:12px;font-weight:600"><i class="fas fa-triangle-exclamation"></i> Tem item "Não" — higienize antes de fechar e refaça o check.</div>
+    <button class="btn btn-full" style="margin-top:10px;border-color:#C0392B;color:#C0392B;font-weight:700" onclick="salvarPreop(false)"><i class="fas fa-save"></i> Registrar (com pendência)</button>`; }
+  else { html+=`<button class="btn btn-primary btn-full" style="margin-top:12px;${todos?'':'opacity:.6'}" onclick="salvarPreop(true)"><i class="fas fa-circle-check"></i> Confirmar higienização do dia</button>`; }
   html+=`</div>`;
   const regs=[...(state.db.inspecaoPreOp||[])].reverse().slice(0,12);
   html+=`<div style="font-weight:700;margin:16px 4px 8px">Últimas inspeções</div>`;
   if(!regs.length) html+=`<div class="empty"><i class="fas fa-clipboard-check"></i><p>Nenhuma ainda.</p></div>`;
-  else html+=regs.map(r=>`<div class="pkt-section" style="padding:10px 13px"><div style="display:flex;justify-content:space-between"><b style="font-size:13px">${fmtD(r.data)}</b><span class="badge" style="background:${r.liberado?'#e7f4e7':'#fbebe9'};color:${r.liberado?'#2e7d32':'#C0392B'};font-size:10px">${r.liberado?'LIBERADO':'NÃO LIBERADO'}</span></div><div style="font-size:11px;color:var(--text-2);margin-top:3px">por ${r.responsavel||'—'}${r.obs?(' · '+r.obs):''}</div></div>`).join('');
+  else html+=regs.map(r=>`<div class="pkt-section" style="padding:10px 13px"><div style="display:flex;justify-content:space-between"><b style="font-size:13px">${fmtD(r.data)}</b><span class="badge" style="background:${r.liberado?'#e7f4e7':'#fbebe9'};color:${r.liberado?'#2e7d32':'#C0392B'};font-size:10px">${r.liberado?'OK':'PENDÊNCIA'}</span></div><div style="font-size:11px;color:var(--text-2);margin-top:3px">por ${r.responsavel||'—'}${r.obs?(' · '+r.obs):''}</div></div>`).join('');
   document.getElementById('content').innerHTML=html;
 }
 // ── RE002/POP2 — PRODUTOS DE LIMPEZA + FISPQ ──
@@ -4244,46 +4300,131 @@ function renderConduta(){
 }
 
 // ── RE001/POP4 — ÁGUA (mensal) — toque em vez de digitar ──
+// ════════ ANÁLISES DE ÁGUA (POP4) — registros separados por frequência + programação anual ════════
 function setAgua(k,v){ if(!state.aguaEdit) state.aguaEdit={}; state.aguaEdit[k]=v; }
-function aguaFoto(input){ const f=input.files&&input.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=ev=>{ if(!state.aguaEdit) state.aguaEdit={}; state.aguaEdit.copasa=ev.target.result; render(); }; rd.readAsDataURL(f); }
 function aguaForaPadrao(e){ const c=parseFloat((''+(e.cloro||'')).replace(',','.')); const p=parseFloat((''+(e.ph||'')).replace(',','.'));
   const cloroRuim=!isNaN(c)&&(c<0.2||c>2.0); const phRuim=!isNaN(p)&&(p<6.0||p>9.5); return {cloroRuim,phRuim,fora:cloroRuim||phRuim}; }
+// frequências (dias) por tipo
+const AGUA_FREQ={cloro:15, copasa:30, micro:365, caixa:182};
+const AGUA_INFO={
+  cloro:{lbl:'Cloro e pH',freqLbl:'Quinzenal',ic:'fa-droplet',cor:'#2980b9',page:'aguacloro'},
+  copasa:{lbl:'Conta COPASA (potabilidade)',freqLbl:'Mensal',ic:'fa-file-invoice-dollar',cor:'#16a085',page:'aguacopasa'},
+  micro:{lbl:'Análise microbiológica (laboratório)',freqLbl:'Anual',ic:'fa-vial',cor:'#8e44ad',page:'aguamicro'},
+  caixa:{lbl:"Higienização da caixa d'água",freqLbl:'Semestral',ic:'fa-shower',cor:'#2980b9',page:'aguacaixa'}
+};
+function _aguaRegs(tipo){ return (state.db.aguaReg||[]).filter(r=>r.tipo===tipo).sort((a,b)=>(b.data||'').localeCompare(a.data||'')); }
+function _aguaUltima(tipo){ if(tipo==='cloro'){ const a=(state.db.agua||[]).map(x=>x.data).filter(Boolean).sort(); return a[a.length-1]||''; } const r=_aguaRegs(tipo)[0]; return r?r.data:''; }
+function _aguaAgendada(tipo){ const r=_aguaRegs(tipo).find(x=>x.agendada); return r?r.agendada:''; }
+function _aguaProx(tipo){ const u=_aguaUltima(tipo); if(u){ return _addMonths(u, Math.round(AGUA_FREQ[tipo]/30)); } return ''; }
+function _aguaStatus(tipo){
+  const today=state.today.date||todayStr(); const u=_aguaUltima(tipo); const prox=_aguaProx(tipo); const ag=_aguaAgendada(tipo);
+  if(!u){ if(ag){ return {k:'pend', t:'agendada p/ '+fmtD(ag)}; } return {k:'venc', t:'nunca feita'}; }
+  if(!prox) return {k:'ok', t:'última '+fmtD(u)};
+  const d=Math.round((new Date(prox+'T00:00:00')-new Date(today+'T00:00:00'))/86400000);
+  if(d<0) return {k:'venc', t:'vencida (prevista '+fmtD(prox)+')'};
+  if(d<=30) return {k:'pend', t:'vence em '+d+'d ('+fmtD(prox)+')'};
+  return {k:'ok', t:'em dia · próxima '+fmtD(prox)};
+}
+function renderAgua(){
+  let html=_voltar()+_regHeader('Análises de água','POP4','Programação do ano','#2980b9',null);
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Cada análise tem a sua frequência e o seu registro. Toque para lançar ou ver a programação.</div>`;
+  ['cloro','copasa','micro','caixa'].forEach(tipo=>{ const I=AGUA_INFO[tipo]; const st=_aguaStatus(tipo); const u=_aguaUltima(tipo);
+    const cor=st.k==='venc'?'#C0392B':(st.k==='pend'?'#D9922B':'#2e7d32');
+    html+=`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:8px;cursor:pointer;padding:12px 13px" onclick="navigate('${I.page}')">
+      <div style="width:42px;height:42px;border-radius:11px;background:${I.cor};display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto;font-size:16px"><i class="fas ${I.ic}"></i></div>
+      <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:14px">${I.lbl}</div>
+        <div style="font-size:10px;color:var(--text-3);margin:2px 0 4px">${I.freqLbl}${u?(' · última '+fmtD(u)):''}</div>
+        <span style="font-size:10px;font-weight:700;color:${cor};background:${cor}1a;padding:2px 8px;border-radius:10px">${st.t}</span></div>
+      <i class="fas fa-chevron-right" style="color:var(--text-3);flex:0 0 auto"></i></button>`;
+  });
+  html+=`<div style="font-size:11px;color:var(--text-3);margin-top:6px"><i class="fas fa-circle-info"></i> POP4: cloro livre 0,2–2,0 ppm · pH 6,0–9,5. Microbiológica no laboratório; potabilidade pela COPASA; limpeza da caixa por empresa terceirizada.</div>`;
+  document.getElementById('content').innerHTML=html;
+}
+// ── Cloro e pH (quinzenal) ──
 function saveAgua(){ const e=state.aguaEdit||{};
-  const obrig=['pontoColeta','cloro','ph','tampa','reservatorio','higienizacao','microbiologica','filtro'];
+  const obrig=['pontoColeta','cloro','ph','tampa','reservatorio'];
   const falta=obrig.find(k=>!e[k]);
-  if(falta){ toast('⚠️ Responda tudo: falta um campo'); return; }
+  if(falta){ toast('⚠️ Preencha ponto, cloro, pH, tampa e reservatório'); return; }
   if(aguaForaPadrao(e).fora && !(e.medidaCorretiva&&(''+e.medidaCorretiva).trim())){ toast('⚠️ Fora do padrão: descreva a medida corretiva'); return; }
   if(!state.db.agua) state.db.agua=[];
   state.db.agua.push(Object.assign({id:'ag'+Date.now(), data:e.data||state.today.date, responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR')}, e));
-  logAudit('análise de água', 'cloro '+(e.cloro||'—')+' / pH '+(e.ph||'—')); saveData(); toast('✅ Análise de água registrada'); state.aguaEdit=null; navigate('menu'); }
-function renderAgua(){
+  logAudit('água — cloro/pH', 'cloro '+(e.cloro||'—')+' / pH '+(e.ph||'—')); saveData(); toast('✅ Cloro e pH registrados'); state.aguaEdit=null; navigate('agua'); }
+function renderAguaCloro(){
   const e=state.aguaEdit||{};
-  const selOpts=(k,vals)=>`<select onchange="setAgua('${k}',this.value)"><option value=""></option>`+vals.map(x=>`<option value="${x}"${String(e[k])===String(x)?' selected':''}>${x}</option>`).join('')+`</select>`;
-  let html=_voltar()+_regHeader('Análise de água','RE001/POP4','Quinzenal','#2980b9',_renataStatus('agua'));
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('agua')"><i class="fas fa-arrow-left"></i> Análises de água</button>`;
+  html+=_regHeader('Cloro e pH','RE001/POP4','Quinzenal','#2980b9',_statusTarefaChip('agua'));
   html+=`<div class="card"><div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setAgua('data',this.value)"></div>`;
-  html+=_tap('Ponto de coleta','pontoColeta',e.pontoColeta,['PC1 - Pia recebimento','PC2 - Pia cozinha'],'setAgua','renderAgua');
+  html+=_tap('Ponto de coleta','pontoColeta',e.pontoColeta,['PC1 - Pia recebimento','PC2 - Pia cozinha'],'setAgua','renderAguaCloro');
   html+=`<div class="row2" style="margin-top:8px">
       <div class="field" style="margin-bottom:0"><label>Cloro livre medido (ppm)</label><input type="text" inputmode="decimal" placeholder="Ex: 1,3" value="${_esc(e.cloro)}" oninput="setAgua('cloro',this.value)" onchange="render()"></div>
       <div class="field" style="margin-bottom:0"><label>pH medido</label><input type="text" inputmode="decimal" placeholder="Ex: 7,2" value="${_esc(e.ph)}" oninput="setAgua('ph',this.value)" onchange="render()"></div>
-    </div><div style="font-size:10px;color:var(--text-3);margin-top:3px">Anote o valor REAL que o medidor mostrou (sem arredondar para um padrão).</div>`;
-  html+=_tap('Tampa','tampa',e.tampa,['Fechada','Aberta'],'setAgua','renderAgua');
-  html+=_tap('Reservatório','reservatorio',e.reservatorio,['Fechado','Aberto'],'setAgua','renderAgua');
-  html+=_tap("Higienização (caixa d'água) realizada?",'higienizacao',e.higienizacao,['Sim','Não'],'setAgua','renderAgua');
-  html+=_tap('Análise microbiológica realizada? (anexar laudo)','microbiologica',e.microbiologica,['Sim','Não'],'setAgua','renderAgua');
-  html+=_tap('Troca do filtro realizada?','filtro',e.filtro,['Sim','Não'],'setAgua','renderAgua');
-  html+=_tap('Análise de E. coli / coliformes (laudo)','ecoli',e.ecoli,['Ausente','Presente','Não feita'],'setAgua','renderAgua');
-  html+=`<div class="field" style="margin-top:8px"><label>Conta da COPASA (comprovante de água tratada)</label><input type="file" accept="image/*,application/pdf" onchange="aguaFoto(this)">${e.copasa?`<div style="font-size:11px;color:#2e7d32;margin-top:4px"><i class="fas fa-paperclip"></i> anexado</div>`:''}</div>`;
-  if(String(e.ecoli)==='Presente'){ html+=`<div style="background:#fdecea;border:1px solid #C0392B;border-radius:8px;padding:9px 11px;margin-top:8px;font-size:12px;color:#922"><b>⚠️ E. coli / coliformes presentes.</b> Interromper uso, higienizar reservatório e refazer a análise. Descreva a medida corretiva.</div>`; }
+    </div><div style="font-size:10px;color:var(--text-3);margin-top:3px">Anote o valor REAL do medidor (sem arredondar para um padrão).</div>`;
+  html+=_tap('Tampa','tampa',e.tampa,['Fechada','Aberta'],'setAgua','renderAguaCloro');
+  html+=_tap('Reservatório','reservatorio',e.reservatorio,['Fechado','Aberto'],'setAgua','renderAguaCloro');
   const fp=aguaForaPadrao(e);
-  if(fp.fora){ html+=`<div style="background:#fdecea;border:1px solid #C0392B;border-radius:8px;padding:9px 11px;margin-top:10px;font-size:12px;color:#922">
-    <b>⚠️ Fora do padrão${fp.cloroRuim?' — cloro (0,2 a 2,0 ppm)':''}${fp.phRuim?' — pH (6,0 a 9,5)':''}.</b> É necessário aplicar medida corretiva.</div>`;
+  if(fp.fora){ html+=`<div style="background:#fdecea;border:1px solid #C0392B;border-radius:8px;padding:9px 11px;margin-top:10px;font-size:12px;color:#922"><b>⚠️ Fora do padrão${fp.cloroRuim?' — cloro (0,2 a 2,0 ppm)':''}${fp.phRuim?' — pH (6,0 a 9,5)':''}.</b> Aplique medida corretiva.</div>`;
     html+=`<div class="field" style="margin-top:6px"><label>Medida corretiva aplicada</label><input type="text" value="${_esc(e.medidaCorretiva)}" oninput="setAgua('medidaCorretiva',this.value)"></div>`; }
   html+=`<div class="field" style="margin-top:8px"><label>Observações</label><input type="text" placeholder="Opcional" value="${_esc(e.obs)}" oninput="setAgua('obs',this.value)"></div>
-    <div style="font-size:10px;color:var(--text-3);margin-top:6px">POP4: cloro livre 0,2 a 2,0 ppm · pH 6,0 a 9,5. Todos os campos são obrigatórios.</div>
-    <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="saveAgua()"><i class="fas fa-save"></i> Salvar análise</button></div>`;
+    <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="saveAgua()"><i class="fas fa-save"></i> Salvar cloro e pH</button></div>`;
+  const recs=(state.db.agua||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||'')).slice(0,10);
+  html+=`<div style="font-weight:700;margin:14px 4px 8px">Últimas medições</div>`;
+  html+=recs.length?recs.map(r=>`<div class="pkt-section" style="padding:10px 13px"><b style="font-size:13px">${fmtD(r.data)}</b><div style="font-size:11px;color:var(--text-2)">cloro ${_esc(r.cloro)||'—'} ppm · pH ${_esc(r.ph)||'—'}${r.medidaCorretiva?(' · corretiva: '+_esc(r.medidaCorretiva)):''}</div></div>`).join(''):`<div class="empty"><i class="fas fa-droplet"></i><p>Nenhuma medição.</p></div>`;
   document.getElementById('content').innerHTML=html;
 }
-
+// ── Registros periódicos (COPASA / micro / caixa) ──
+function setAguaReg(k,v){ if(!state.aguaRegEdit) state.aguaRegEdit={}; state.aguaRegEdit[k]=v; }
+function aguaRegFoto(input){ const f=input.files&&input.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=ev=>{ if(!state.aguaRegEdit) state.aguaRegEdit={}; state.aguaRegEdit.anexo=ev.target.result; render(); }; rd.readAsDataURL(f); }
+function salvarAguaReg(tipo){
+  const e=state.aguaRegEdit||{};
+  if(!e.data && !e.agendada){ toast('⚠️ Informe a data (ou agende uma data)'); return; }
+  if(!state.db.aguaReg) state.db.aguaReg=[];
+  state.db.aguaReg.push(Object.assign({id:'awr'+Date.now(), tipo, responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR')}, e));
+  logAudit('água — '+AGUA_INFO[tipo].lbl, e.data?fmtD(e.data):('agendada '+fmtD(e.agendada))); saveData(); toast('✅ Registrado'); state.aguaRegEdit=null; navigate('agua');
+}
+function delAguaReg(id){ if(!confirm('Apagar?')) return; state.db.aguaReg=(state.db.aguaReg||[]).filter(r=>r.id!==id); saveData(); render(); }
+function _aguaRegHist(tipo){ const regs=_aguaRegs(tipo); if(!regs.length) return `<div class="empty"><i class="fas fa-droplet"></i><p>Nenhum registro.</p></div>`;
+  return regs.map(r=>`<div class="pkt-section" style="padding:10px 13px"><div style="display:flex;justify-content:space-between"><b style="font-size:13px">${r.data?fmtD(r.data):('agendada '+fmtD(r.agendada))}</b><button class="btn btn-icon btn-sm btn-danger" onclick="delAguaReg('${r.id}')"><i class="fas fa-trash-alt"></i></button></div><div style="font-size:11px;color:var(--text-2)">${r.resultado?(r.resultado+' · '):''}${r.executor?(r.executor+' · '):''}${r.anexo?'<span style="color:#2e7d32"><i class="fas fa-paperclip"></i> anexo</span> · ':''}${r.obs||''}</div></div>`).join(''); }
+function renderAguaCopasa(){
+  const e=state.aguaRegEdit||{}; const st=_aguaStatus('copasa');
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('agua')"><i class="fas fa-arrow-left"></i> Análises de água</button>`;
+  html+=_regHeader('Conta COPASA (potabilidade)','POP4','Mensal','#16a085',{k:st.k,label:st.t});
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Comprovante mensal de água tratada/potável. Anexe a conta da COPASA do mês.</div>`;
+  html+=`<div class="card"><div class="row2"><div class="field" style="margin-bottom:0"><label>Mês de referência</label><input type="date" value="${e.data||state.today.date}" oninput="setAguaReg('data',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Potabilidade</label><select onchange="setAguaReg('resultado',this.value)"><option value=""></option><option value="Potável"${e.resultado==='Potável'?' selected':''}>Potável</option><option value="Com alerta"${e.resultado==='Com alerta'?' selected':''}>Com alerta</option></select></div></div>
+    <div class="field" style="margin-top:8px"><label>Conta da COPASA (foto/PDF)</label><input type="file" accept="image/*,application/pdf" onchange="aguaRegFoto(this)">${e.anexo?`<div style="font-size:11px;color:#2e7d32;margin-top:4px"><i class="fas fa-paperclip"></i> anexado</div>`:''}</div>
+    <div class="field"><label>Observações</label><input type="text" placeholder="Opcional" value="${_esc(e.obs||'')}" oninput="setAguaReg('obs',this.value)"></div>
+    <button class="btn btn-primary btn-full" style="background:#16a085;border-color:#16a085" onclick="salvarAguaReg('copasa')"><i class="fas fa-save"></i> Registrar conta do mês</button></div>`;
+  html+=`<div style="font-weight:700;margin:14px 4px 8px">Contas registradas</div>`+_aguaRegHist('copasa');
+  document.getElementById('content').innerHTML=html;
+}
+function renderAguaMicro(){
+  const e=state.aguaRegEdit||{}; const st=_aguaStatus('micro');
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('agua')"><i class="fas fa-arrow-left"></i> Análises de água</button>`;
+  html+=_regHeader('Análise microbiológica','RE/POP4','Anual (laboratório)','#8e44ad',{k:st.k,label:st.t});
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Feita em laboratório (E. coli / coliformes). Se ainda não foi feita, dá para <b>agendar</b> uma data (ex.: janeiro).</div>`;
+  html+=`<div class="card"><div class="row2"><div class="field" style="margin-bottom:0"><label>Data realizada</label><input type="date" value="${e.data||''}" oninput="setAguaReg('data',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Ou agendar para</label><input type="date" value="${e.agendada||''}" oninput="setAguaReg('agendada',this.value)"></div></div>
+    <div class="field" style="margin-top:8px"><label>Resultado</label><select onchange="setAguaReg('resultado',this.value)"><option value=""></option><option value="Ausente (conforme)"${e.resultado==='Ausente (conforme)'?' selected':''}>E. coli / coliformes AUSENTES (conforme)</option><option value="Presente (não conforme)"${e.resultado==='Presente (não conforme)'?' selected':''}>PRESENTES (não conforme)</option></select></div>
+    <div class="field"><label>Laudo do laboratório (foto/PDF)</label><input type="file" accept="image/*,application/pdf" onchange="aguaRegFoto(this)">${e.anexo?`<div style="font-size:11px;color:#2e7d32;margin-top:4px"><i class="fas fa-paperclip"></i> anexado</div>`:''}</div>
+    <div class="field"><label>Observações</label><input type="text" placeholder="Laboratório, nº do laudo..." value="${_esc(e.obs||'')}" oninput="setAguaReg('obs',this.value)"></div>
+    <button class="btn btn-primary btn-full" style="background:#8e44ad;border-color:#8e44ad" onclick="salvarAguaReg('micro')"><i class="fas fa-save"></i> Salvar / agendar</button></div>`;
+  html+=`<div style="font-weight:700;margin:14px 4px 8px">Histórico</div>`+_aguaRegHist('micro');
+  document.getElementById('content').innerHTML=html;
+}
+function renderAguaCaixa(){
+  if(!state.aguaRegEdit && !_aguaRegs('caixa').length){ state.aguaRegEdit={data:'2026-11-26', executor:'Assistec (terceirizada)'}; }
+  const e=state.aguaRegEdit||{}; const st=_aguaStatus('caixa');
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('agua')"><i class="fas fa-arrow-left"></i> Análises de água</button>`;
+  html+=_regHeader("Higienização da caixa d'água",'RE/POP4','Semestral (terceirizada)','#2980b9',{k:st.k,label:st.t});
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Limpeza/higienização do reservatório por empresa terceirizada, a cada 6 meses. A próxima é calculada automática a partir da última.</div>`;
+  html+=`<div class="card"><div class="row2"><div class="field" style="margin-bottom:0"><label>Data da limpeza</label><input type="date" value="${e.data||''}" oninput="setAguaReg('data',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Empresa / executor</label><input type="text" placeholder="Ex: Assistec" value="${_esc(e.executor||'')}" oninput="setAguaReg('executor',this.value)"></div></div>
+    <div class="field" style="margin-top:8px"><label>Comprovante (foto/PDF)</label><input type="file" accept="image/*,application/pdf" onchange="aguaRegFoto(this)">${e.anexo?`<div style="font-size:11px;color:#2e7d32;margin-top:4px"><i class="fas fa-paperclip"></i> anexado</div>`:''}</div>
+    <div class="field"><label>Observações</label><input type="text" placeholder="Opcional" value="${_esc(e.obs||'')}" oninput="setAguaReg('obs',this.value)"></div>
+    <button class="btn btn-primary btn-full" onclick="salvarAguaReg('caixa')"><i class="fas fa-save"></i> Registrar limpeza</button></div>`;
+  html+=`<div style="font-weight:700;margin:14px 4px 8px">Histórico</div>`+_aguaRegHist('caixa');
+  document.getElementById('content').innerHTML=html;
+}
 // ── RE002/POP6 — TEMPERATURA DOS EQUIPAMENTOS (diário) — seleção ──
 function setTemp(eq,v){ const d=state.tempDate||state.today.date; if(!state.db.tempEquip) state.db.tempEquip={}; if(!state.db.tempEquip[d]) state.db.tempEquip[d]={}; state.db.tempEquip[d][eq]=v; }
 function setTempDate(v){ state.tempDate=v; render(); }
@@ -4869,7 +5010,7 @@ function _recVerifBlock(which,id){
   </div>`;
 }
 function renderMonitor(which){
-  const _monL=({recebimento:'Recebimento (Gui)',higienizacao:'Higienização',tempequip:'Temperatura dos equipamentos',agua:'Análise de água',conduta:'Conduta do colaborador',pragas:'Pragas e iscas',manutencao:'Manutenção / quebras',producao:'Produção (temperaturas)'})[which]||'Monitoramento';
+  const _monL=({recebimento:'Recebimento (Gui)',higienizacao:'Higienização',tempequip:'Temperatura dos equipamentos',agua:'Análise de água',conduta:'Conduta do colaborador',higpessoal:'Higiene / conduta do colaborador',pragas:'Pragas e iscas',manutencao:'Manutenção / quebras',producao:'Produção (temperaturas)'})[which]||'Monitoramento';
   let html=_voltar()+_regHeader(_monL,'Monitoramento · só leitura','Gui e Renata','#16a085',null);
   html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:10px"><i class="fas fa-eye"></i> Visualização (só leitura) do que Gui e Renata lançaram.</div>`;
   html+=_popVerifBlock(which, _monL);
@@ -4916,6 +5057,14 @@ function renderMonitor(which){
         return `<div style="font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)"><span>${i+1}. ${item}</span> — <b style="color:${cor}">${LBL[st]||st}</b>${(st==='NC'&&obs[i])?`<div style="font-size:11px;color:#C0392B">Ação: ${_esc(obs[i])}</div>`:''}</div>`;
       }).join('');
       return `<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(r.data)}${r.responsavel?(' · '+_esc(r.responsavel)):''} ${nc?`<span style="color:#C0392B;font-size:11px">(${nc} NC)</span>`:''}</div>${rows}${r.obs?`<div style="font-size:11px;color:var(--text-2);margin-top:3px">Obs: ${_esc(r.obs)}</div>`:''}${_recVerifBlock('conduta',r.id)}</div>`;
+    }).join('');
+  }
+  else if(which==='higpessoal'){
+    const arr=(state.db.higienePessoal||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''));
+    if(!arr.length) html+=_monEmpty('Nenhum check de higiene pessoal lançado.');
+    html+=arr.map(r=>{ const its=r.itens||{};
+      const rows=(typeof HIGPESSOAL_ITENS!=='undefined'?HIGPESSOAL_ITENS:[]).map((item,i)=>{ const st=its[i]; if(!st) return ''; const cor=st==='ok'?'#2e7d32':'#C0392B'; return `<div style="font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">${i+1}. ${item} — <b style="color:${cor}">${st==='ok'?'OK':'Não conforme'}</b></div>`; }).join('');
+      return `<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(r.data)} · ${_esc(r.colaborador||'—')} <span class="badge" style="background:${r.conforme?'#e7f4e7':'#fbebe9'};color:${r.conforme?'#2e7d32':'#C0392B'};font-size:10px">${r.conforme?'conforme':'NC'}</span></div>${rows}${r.obs?`<div style="font-size:11px;color:var(--text-2);margin-top:3px">Obs: ${_esc(r.obs)}</div>`:''}${_recVerifBlock('higpessoal',r.id)}</div>`;
     }).join('');
   }
   else if(which==='pragas'){
@@ -4966,6 +5115,7 @@ function renderFlaviaMenu(){
   html+=_menuCard('mon_tempequip','fa-temperature-low','Temperatura dos equipamentos','RE002/POP6','Diário','diario','#16a085',_verifStatusPop('tempequip'));
   html+=_menuCard('mon_agua','fa-droplet','Análise de água (Renata)','RE001/POP4','Mensal','mensal','#16a085',_verifStatusPop('agua'));
   html+=_menuCard('mon_conduta','fa-user-check','Conduta do colaborador','RE005/POP3','Mensal','mensal','#16a085',_verifStatusPop('conduta'));
+  html+=_menuCard('mon_higpessoal','fa-hand-sparkles','Higiene / conduta — verificar (mensal)','RE/POP3','Verificação mensal','mensal','#16a085',_verifStatusPop('higpessoal'));
   html+=_menuCard('mon_pragas','fa-bug','Pragas e iscas','RE001/POP7','Quando ocorrer','ocorrencia','#16a085',_verifStatusPop('pragas'));
   html+=_menuCard('mon_manutencao','fa-screwdriver-wrench','Manutenção / quebras','RE001/POP6','Quando ocorrer','ocorrencia','#16a085',_verifStatusPop('manutencao'));
   html+=_menuCard('acompanha','fa-user-clock','Acompanhamento — a equipe lançou?','Controle da RT','Diário','diario','#e67e22',null);
@@ -5149,8 +5299,10 @@ var RT_CRMV='CRMV-MG 2818';
 function setRastDado(v){ state.rastSel=v; render(); }
 function renderRastreabilidade(){
   const fontes=fontesRastreab();
-  let html=_voltar()+_regHeader('Rastreabilidade — localizar lote','POP9','Puxa produção + matéria-prima','#1F6F8B',null);
-  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:8px">O <b>lote é a data da produção</b> (ex.: 18/12/2026). Escolha a produção para ver a ficha completa: matéria-prima, fornecedor, lote do fornecedor, temperatura e verificação.</div>`;
+  let html=_voltar()+_regHeader('Rastreabilidade — localizar lote','POP9','QR ou lote da produção','#1F6F8B',null);
+  html+=`<button class="btn btn-primary btn-full" style="margin-bottom:10px" onclick="rastrearQR()"><i class="fas fa-qrcode"></i> Ler QR Code (caixa ou pacote)</button>`;
+  if(state.rastQR){ html+=_fichaCadeiaHTML(state.rastQR); html+=`<button class="btn btn-sm btn-full" style="margin-bottom:10px" onclick="state.rastQR=null;render()">Limpar QR</button>`; }
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Ou escolha a produção pelo <b>lote (data)</b> para ver matéria-prima, fornecedor, temperatura e verificação.</div>`;
   html+=`<div class="card"><div class="field" style="margin-bottom:0"><label>Produção / lote</label>
     <select onchange="setRastDado(this.value)"><option value="">— escolha —</option>`+fontes.map(f=>`<option value="${f.v}"${state.rastSel===f.v?' selected':''}>${f.label}</option>`).join('')+`</select></div></div>`;
   if(state.rastSel){
@@ -5197,7 +5349,7 @@ function gerarRelatorioMensalOficial(){
   sec('3 · Higienização — não conformidades (POP2)');
   tbl(['Data','Item','Motivo','Responsável'], Object.values(state.db.higNC||{}).filter(n=>inMes(n.data)).map(n=>[fmtD(n.data),(n.item||'').slice(0,26),(n.motivo||'').slice(0,30),n.responsavel||'—']));
   // Inspeções pré-op
-  sec('4 · Inspeções pré-operacionais (RE003/POP2)');
+  sec('4 · Higienização de fim de expediente (RE003/POP2)');
   tbl(['Data','Liberado?','Responsável','Obs'], (state.db.inspecaoPreOp||[]).filter(r=>inMes(r.data)).map(r=>[fmtD(r.data), r.liberado?'Sim':'NÃO', r.responsavel||'—', (r.obs||'').slice(0,26)]));
   // Água
   sec('5 · Análise de água (POP4)');
@@ -6277,16 +6429,17 @@ const BPF_HUB=[
   {sec:'A cada produção / diário', ic:'fa-sun', cor:'#1b5fa8', itens:[
     {p:'higpessoal', r:'renata', t:'Higiene pessoal (check de entrada)', c:'RE/POP3', i:'fa-hand-sparkles'},
     {p:'proddia', r:'renata', t:'Produção do dia (do Gui)', c:'Lista de produção', i:'fa-clipboard-list'},
+    {p:'cozimento', r:'renata', t:'Cozimento de carnes (QR + rendimento)', c:'POP produção', i:'fa-fire-burner'},
     {p:'comidas', r:'renata', t:'Comidas — temperaturas de cozimento', c:'RE/POP5-9', i:'fa-utensils'},
     {p:'tempequip', r:'renata', t:'Temperatura dos equipamentos', c:'RE002/POP6', i:'fa-temperature-low'},
-    {p:'preop', r:'renata', t:'Inspeção pré-operacional (liberar produção)', c:'RE003/POP2', i:'fa-circle-check'},
+    {p:'preop', r:'renata', t:'Higienização — fim do expediente', c:'RE003/POP2', i:'fa-circle-check'},
     {p:'higienizacao', r:'renata', t:'Higienização (cronograma por frequência)', c:'RE001/POP2', i:'fa-spray-can-sparkles'},
   ]},
   {sec:'Semanal · quinzenal · mensal', ic:'fa-calendar-week', cor:'#4e6a1a', itens:[
     {p:'carnes', r:'renata', t:'Carnes de sexta', c:'RE002/POP5-9', i:'fa-drumstick-bite'},
     {p:'inventario', r:'renata', t:'Inventário (insumos, embalagens, etiquetas)', c:'RE/POP1', i:'fa-boxes-stacked'},
     {p:'conduta', r:'renata', t:'Conduta / higiene do colaborador', c:'RE005/POP3', i:'fa-user-check'},
-    {p:'agua', r:'renata', t:'Análise de água — cloro, pH, E. coli', c:'RE001/POP4', i:'fa-droplet'},
+    {p:'agua', r:'renata', t:'Análises de água (cloro/pH, COPASA, microbiológica, caixa)', c:'POP4', i:'fa-droplet'},
     {p:'manutencao', r:'renata', t:'Manutenção / quebras', c:'RE001/POP6', i:'fa-screwdriver-wrench'},
   ]},
   {sec:'Quando ocorrer', ic:'fa-triangle-exclamation', cor:'#a9561a', itens:[
@@ -6371,20 +6524,24 @@ function renderHigPessoal(){
 }
 // ════════ TAREFAS DE HOJE (por frequência) ════════
 const TAREFAS=[
-  {key:'higpessoal',page:'higpessoal',label:'Higiene pessoal (ao chegar)',freq:'Diário',icon:'fa-hand-sparkles',cor:'#8e44ad',when:'diario'},
-  {key:'preop',page:'preop',label:'Inspeção pré-operacional',freq:'Diário',icon:'fa-circle-check',cor:'#1b7a3c',when:'diario'},
+  {key:'higpessoal',page:'higpessoal',label:'Higiene pessoal / conduta (ao chegar)',freq:'Diário',icon:'fa-hand-sparkles',cor:'#8e44ad',when:'diario'},
+  {key:'preop',page:'preop',label:'Higienização — fim do expediente',freq:'Diário — ao fechar',icon:'fa-circle-check',cor:'#1b7a3c',when:'diario'},
   {key:'tempequip',page:'tempequip',label:'Temperatura dos equipamentos',freq:'Diário',icon:'fa-temperature-low',cor:'#3498db',when:'diario'},
   {key:'higienizacao',page:'higienizacao',label:'Higienização',freq:'Diário',icon:'fa-spray-can-sparkles',cor:'#2e7d32',when:'diario'},
   {key:'comidas',page:'comidas',label:'Temperaturas de cozimento',freq:'A cada produção',icon:'fa-utensils',cor:'#7a9b2e',when:'producao'},
   {key:'inventario',page:'inventario',label:'Inventário da semana',freq:'Sexta',icon:'fa-boxes-stacked',cor:'#d35400',when:'sexta'},
   {key:'carnes',page:'carnes',label:'Carnes de sexta',freq:'Sexta',icon:'fa-drumstick-bite',cor:'#C0392B',when:'sexta'},
-  {key:'agua',page:'agua',label:'Análise de água (cloro/pH)',freq:'Quinzenal',icon:'fa-droplet',cor:'#2980b9',when:'quinzenal'},
-  {key:'conduta',page:'conduta',label:'Conduta do colaborador',freq:'Mensal',icon:'fa-user-check',cor:'#8e44ad',when:'mensal'}
+  {key:'agua',page:'aguacloro',label:'Água — cloro e pH',freq:'Quinzenal',icon:'fa-droplet',cor:'#2980b9',when:'quinzenal'},
+  {key:'aguacopasa',page:'aguacopasa',label:'Água — conta COPASA do mês',freq:'Mensal',icon:'fa-file-invoice-dollar',cor:'#16a085',when:'aguatipo'},
+  {key:'aguamicro',page:'aguamicro',label:'Água — análise microbiológica',freq:'Anual',icon:'fa-vial',cor:'#8e44ad',when:'aguatipo'},
+  {key:'aguacaixa',page:'aguacaixa',label:"Água — limpeza da caixa d'água",freq:'Semestral',icon:'fa-shower',cor:'#2980b9',when:'aguatipo'}
 ];
+const _AGUA_TASK={aguacopasa:'copasa',aguamicro:'micro',aguacaixa:'caixa'};
 function _taskDone(key){
   const today=state.today.date||todayStr();
   if(key==='higpessoal') return (state.db.higienePessoal||[]).some(r=>r.data===today);
   if(key==='preop') return (state.db.inspecaoPreOp||[]).some(r=>r.data===today);
+  if(_AGUA_TASK[key]) return _aguaStatus(_AGUA_TASK[key]).k==='ok';
   const st=_renataStatus(key); return !!(st&&st.k==='ok');
 }
 function _taskDue(t){
@@ -6394,6 +6551,7 @@ function _taskDue(t){
   if(t.when==='sexta'){ if(dow===5) return true; const st=_renataStatus(t.key==='carnes'?'inventario':t.key); return !!(st&&st.k==='venc'); }
   if(t.when==='quinzenal'){ const arr=(state.db.agua||[]).map(a=>a.data).filter(Boolean).sort(); const last=arr[arr.length-1]; if(!last) return true; const d=Math.round((new Date(today+'T00:00:00')-new Date(last+'T00:00:00'))/86400000); return d>=14; }
   if(t.when==='mensal'){ return !_taskDone('conduta'); }
+  if(t.when==='aguatipo'){ return _aguaStatus(_AGUA_TASK[t.key]).k!=='ok'; }
   return true;
 }
 function _statusTarefaChip(key){ return _taskDone(key)?{k:'ok',label:'feito hoje'}:{k:'pend',label:'pendente'}; }
@@ -6431,6 +6589,156 @@ function renderTarefas(){
   const depois=ts.filter(t=>!t.due);
   if(depois.length){ html+=_secHeader('Fora da frequência de hoje','fa-calendar','#8a95a1'); html+=depois.map(card).join(''); }
   document.getElementById('content').innerHTML=html;
+}
+
+// ════════ QR CODE — geração, leitura (câmera), etiqueta e rastreabilidade de carnes ════════
+function _qrDataURL(text, cell){ try{ var qr=qrcode(0,'M'); qr.addData(''+text); qr.make(); return qr.createDataURL(cell||6, 4); }catch(e){ return ''; } }
+// ── Scanner (câmera) ──
+var _scanStream=null, _scanRAF=null, _scanCb=null;
+async function abrirScanner(onCode, titulo){
+  if(typeof jsQR==='undefined'){ toast('⚠️ Leitor de QR não carregou (precisa de internet)'); return; }
+  _scanCb=onCode;
+  const ov=document.createElement('div'); ov.id='scan-overlay';
+  ov.innerHTML=`<div style="color:#fff;font-weight:700;margin-bottom:12px;font-size:15px"><i class="fas fa-qrcode"></i> ${titulo||'Aponte para o QR Code'}</div>
+    <video playsinline></video>
+    <div style="color:#cfe;font-size:12px;margin-top:10px">Mantenha o QR dentro da tela</div>
+    <div style="display:flex;gap:10px;margin-top:16px">
+      <button class="btn" style="background:#fff" onclick="_scanManual()"><i class="fas fa-keyboard"></i> Digitar código</button>
+      <button class="btn" style="background:#C0392B;color:#fff;border-color:#C0392B" onclick="fecharScanner()">Cancelar</button>
+    </div>`;
+  document.body.appendChild(ov);
+  const video=ov.querySelector('video');
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    _scanStream=stream; video.srcObject=stream; video.setAttribute('playsinline',''); await video.play();
+    const canvas=document.createElement('canvas');
+    const tick=()=>{ if(!_scanStream) return;
+      if(video.readyState===video.HAVE_ENOUGH_DATA){ canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+        const cx=canvas.getContext('2d'); cx.drawImage(video,0,0,canvas.width,canvas.height);
+        try{ const id=cx.getImageData(0,0,canvas.width,canvas.height); const code=jsQR(id.data,canvas.width,canvas.height,{inversionAttempts:'dontInvert'});
+          if(code && code.data){ const cb=_scanCb; fecharScanner(); if(cb) cb(code.data); return; } }catch(e){}
+      }
+      _scanRAF=requestAnimationFrame(tick);
+    };
+    tick();
+  }catch(e){ fecharScanner(); toast('⚠️ Não consegui abrir a câmera. Use "Digitar código".'); setTimeout(_scanManual,300); }
+}
+function fecharScanner(){ if(_scanStream){ try{ _scanStream.getTracks().forEach(t=>t.stop()); }catch(e){} _scanStream=null; } if(_scanRAF){ cancelAnimationFrame(_scanRAF); _scanRAF=null; } const ov=document.getElementById('scan-overlay'); if(ov) ov.remove(); }
+function _scanManual(){ const cb=_scanCb; fecharScanner(); const c=prompt('Digite o código do QR (ex.: PNCR|rc... ou PNCZ|cz...):'); if(c && cb) cb(c.trim()); }
+// ── Etiqueta (impressão térmica 58mm) ──
+function imprimirEtiqueta(qrText, linhas){
+  const url=_qrDataURL(qrText, 6); if(!url){ toast('⚠️ Gerador de QR não carregou'); return; }
+  let d=document.getElementById('etiqueta-print'); if(d) d.remove();
+  d=document.createElement('div'); d.id='etiqueta-print';
+  d.innerHTML=`<img src="${url}"><div style="margin-top:1mm">`+linhas.map((l,i)=>`<div class="${i===0?'eb':'el'}">${l}</div>`).join('')+`</div>`;
+  document.body.appendChild(d);
+  document.body.classList.add('printing-etiqueta');
+  setTimeout(()=>{ try{ window.print(); }catch(e){} setTimeout(()=>document.body.classList.remove('printing-etiqueta'),400); }, 250);
+}
+// ── Resolver um código QR ──
+function _resolveQR(code){
+  code=(''+code).trim(); const sp=code.split('|'); const pre=sp[0], id=sp.slice(1).join('|');
+  if(pre==='PNCR'){ const r=(state.db.recebimentos||[]).find(x=>x.id===id); return r?{tipo:'cr', rec:r}:{tipo:'cr', rec:null, id}; }
+  if(pre==='PNCZ'){ const r=(state.db.carnesCozidas||[]).find(x=>x.id===id); return r?{tipo:'cz', rec:r}:{tipo:'cz', rec:null, id}; }
+  return {tipo:'?', raw:code};
+}
+// ════════ COZIMENTO DE CARNES ════════
+function _carnesCruaRecentes(){ return (state.db.recebimentos||[]).filter(r=>r.tipo==='mp' && /carne|pescado/.test(r.tipoProduto||'')).sort((a,b)=>(b.data||'').localeCompare(a.data||'')).slice(0,20); }
+function setCoz(k,v){ if(!state.cozEdit) state.cozEdit={lotes:[]}; state.cozEdit[k]=v; }
+function cozAddLote(recebId){ if(!state.cozEdit) state.cozEdit={lotes:[]}; if(!state.cozEdit.lotes) state.cozEdit.lotes=[];
+  if(state.cozEdit.lotes.some(l=>l.id===recebId)){ toast('Esse lote já está na lista'); return; }
+  const r=(state.db.recebimentos||[]).find(x=>x.id===recebId); if(!r){ toast('⚠️ Lote não encontrado'); return; }
+  state.cozEdit.lotes.push({id:r.id, produto:r.produto, fornecedor:r.fornecedor, lote:r.lote, nf:r.nf, temp:r.temp, data:r.data});
+  if(!state.cozEdit.produto) state.cozEdit.produto=r.produto;
+  toast('✅ '+r.produto+' adicionado'); render();
+}
+function cozLerQR(){ abrirScanner(code=>{ const q=_resolveQR(code); if(q.tipo==='cr' && q.rec){ cozAddLote(q.rec.id); } else if(q.tipo==='cr'){ toast('⚠️ Caixa não encontrada na central'); } else { toast('⚠️ Esse QR não é de carne crua'); } }, 'QR da caixa de carne crua'); }
+function cozRemLote(id){ if(state.cozEdit&&state.cozEdit.lotes) state.cozEdit.lotes=state.cozEdit.lotes.filter(l=>l.id!==id); render(); }
+function salvarCozimento(){
+  const e=state.cozEdit||{lotes:[]};
+  if(!e.lotes||!e.lotes.length){ toast('⚠️ Leia ou escolha ao menos uma caixa de carne crua'); return; }
+  const pd=_numBR(e.pesoDescong), pc=_numBR(e.pesoCozido);
+  if(!pd){ toast('⚠️ Informe o peso descongelado'); return; }
+  if(!pc){ toast('⚠️ Informe o peso cozido (rendimento)'); return; }
+  if(!e.tempCoz){ toast('⚠️ Informe a temperatura de cozimento'); return; }
+  const rend=pd?Math.round(pc/pd*1000)/10:0;
+  if(!state.db.carnesCozidas) state.db.carnesCozidas=[];
+  const id='cz'+Date.now()+Math.random().toString(36).slice(2,5);
+  state.db.carnesCozidas.push({ id, data:e.data||state.today.date, produto:(e.produto||'').trim()||'Carne cozida',
+    lotesCruaIds:e.lotes.map(l=>l.id), lotesCruaInfo:e.lotes,
+    pesoDescong:(''+e.pesoDescong), pesoCozido:(''+e.pesoCozido), rendimento:rend,
+    tempCoz:(''+e.tempCoz), pacotes:(''+(e.pacotes||'')), pesoPacote:(''+(e.pesoPacote||'')),
+    responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR') });
+  logAudit('cozimento de carne', (e.produto||'')+' — '+pd+'kg → '+pc+'kg ('+rend+'%)');
+  saveData(); toast('✅ Cozimento registrado'); state.cozEdit=null; state.cozFeito=id; navigate('cozimento');
+}
+function delCozida(id){ if(!confirm('Apagar este cozimento?')) return; state.db.carnesCozidas=(state.db.carnesCozidas||[]).filter(c=>c.id!==id); saveData(); render(); }
+function etiquetaCozida(id){ const c=(state.db.carnesCozidas||[]).find(x=>x.id===id); if(!c) return;
+  imprimirEtiqueta('PNCZ|'+id, [c.produto||'Carne cozida', 'COZIDA · Lote '+(c.data||'').replace(/-/g,''), 'Fab '+fmtD(c.data), (c.pesoPacote?('Pacotes de '+c.pesoPacote+' kg'):''), 'Temp cozim.: '+(c.tempCoz||'—')+'°C', 'PNCZ|'+id]); }
+function etiquetaCrua(recebId){ const r=(state.db.recebimentos||[]).find(x=>x.id===recebId); if(!r) return;
+  imprimirEtiqueta('PNCR|'+recebId, [r.produto||'Carne crua', 'CRUA · Lote '+(r.lote||(r.data||'').replace(/-/g,'')), 'Forn '+(r.fornecedor||'—')+(r.nf?(' · NF '+r.nf):''), 'Receb '+fmtD(r.data)+(r.validade?(' · Val '+fmtD(r.validade)):''), (r.volumes?(r.volumes+' volume(s)'):'')+(r.temp?(' · '+r.temp+'°C'):''), 'PNCR|'+recebId]); }
+function renderCozimento(){
+  const e=state.cozEdit||{lotes:[]};
+  let html=_voltar()+_regHeader('Cozimento de carnes','POP produção','Descongelado → cozido (rendimento)','#C0392B',null);
+  if(state.cozFeito){ const c=(state.db.carnesCozidas||[]).find(x=>x.id===state.cozFeito);
+    if(c){ html+=`<div class="card" style="border:1.5px solid #2e7d32;background:#f1f8f1"><div style="font-weight:800;color:#2e7d32;margin-bottom:6px"><i class="fas fa-circle-check"></i> Cozimento salvo</div>
+      <div style="font-size:13px"><b>${c.produto}</b> · ${c.pesoDescong}kg → ${c.pesoCozido}kg (rend. ${c.rendimento}%)${c.pacotes?(' · '+c.pacotes+' pacotes'):''}</div>
+      <div style="text-align:center;margin:10px 0"><img src="${_qrDataURL('PNCZ|'+c.id,5)}" style="width:150px;height:150px"></div>
+      <button class="btn btn-primary btn-full" onclick="etiquetaCozida('${c.id}')"><i class="fas fa-print"></i> Imprimir etiqueta dos pacotes</button>
+      <button class="btn btn-full" style="margin-top:8px" onclick="state.cozFeito=null;render()">Registrar outro cozimento</button></div>`;
+      document.getElementById('content').innerHTML=html; return; }
+  }
+  // seleção de lotes crus
+  html+=`<div class="card"><div style="font-weight:700;margin-bottom:8px">1 · Carne crua usada</div>
+    <div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn btn-primary btn-full" onclick="cozLerQR()"><i class="fas fa-qrcode"></i> Ler QR da caixa</button></div>`;
+  const rec=_carnesCruaRecentes();
+  if(rec.length){ html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:4px">Ou escolha da lista (últimos recebimentos de carne):</div><div style="display:flex;flex-direction:column;gap:5px">`;
+    html+=rec.map(r=>`<button class="btn btn-sm" style="justify-content:flex-start" onclick="cozAddLote('${r.id}')"><i class="fas fa-plus" style="color:#2e7d32"></i> ${_esc(r.produto)} <span style="color:var(--text-3);font-size:10px;margin-left:auto">${fmtD(r.data)}${r.lote?(' · '+_esc(r.lote)):''}</span></button>`).join('')+`</div>`; }
+  if(e.lotes&&e.lotes.length){ html+=`<div style="margin-top:10px;font-size:11px;font-weight:700;color:#2e7d32">Selecionados:</div>`;
+    html+=e.lotes.map(l=>`<div class="custom-entry" style="background:#eef7ee"><span class="ce-name">${_esc(l.produto)}</span><span class="ce-detail">${l.lote?('lote '+_esc(l.lote)):fmtD(l.data)}</span><button onclick="cozRemLote('${l.id}')">×</button></div>`).join(''); }
+  html+=`</div>`;
+  // dados do cozimento
+  html+=`<div class="card"><div style="font-weight:700;margin-bottom:8px">2 · Cozimento</div>
+    <div class="field"><label>Produto (carne cozida)</label><input type="text" placeholder="Ex: Coração bovino cozido" value="${_esc(e.produto||'')}" oninput="setCoz('produto',this.value)"></div>
+    <div class="row2"><div class="field" style="margin-bottom:0"><label>Peso descongelado (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 53,6" value="${_esc(e.pesoDescong||'')}" oninput="setCoz('pesoDescong',this.value)" onchange="render()"></div>
+    <div class="field" style="margin-bottom:0"><label>Peso cozido / rendimento (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 30" value="${_esc(e.pesoCozido||'')}" oninput="setCoz('pesoCozido',this.value)" onchange="render()"></div></div>`;
+  const pd=_numBR(e.pesoDescong), pc=_numBR(e.pesoCozido);
+  if(pd&&pc) html+=`<div style="font-size:12px;color:#2471a3;margin-top:6px;font-weight:700"><i class="fas fa-percent"></i> Rendimento: ${Math.round(pc/pd*1000)/10}% (${pc} de ${pd} kg)</div>`;
+  html+=`<div class="row2" style="margin-top:8px"><div class="field" style="margin-bottom:0"><label>Temperatura de cozimento (°C)</label><input type="text" inputmode="decimal" placeholder="Ex: 85" value="${_esc(e.tempCoz||'')}" oninput="setCoz('tempCoz',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setCoz('data',this.value)"></div></div>
+    <div class="row2" style="margin-top:8px"><div class="field" style="margin-bottom:0"><label>Nº de pacotes</label><input type="text" inputmode="numeric" placeholder="Ex: 15" value="${_esc(e.pacotes||'')}" oninput="setCoz('pacotes',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Peso por pacote (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 2" value="${_esc(e.pesoPacote||'')}" oninput="setCoz('pesoPacote',this.value)"></div></div>
+    <button class="btn btn-primary btn-full" style="margin-top:12px;background:#C0392B;border-color:#C0392B" onclick="salvarCozimento()"><i class="fas fa-save"></i> Salvar e gerar QR dos pacotes</button></div>`;
+  // histórico
+  const hist=[...(state.db.carnesCozidas||[])].reverse().slice(0,10);
+  html+=`<div style="font-weight:700;margin:14px 4px 8px">Cozimentos recentes</div>`;
+  if(!hist.length) html+=`<div class="empty"><i class="fas fa-fire-burner"></i><p>Nenhum ainda.</p></div>`;
+  else html+=hist.map(c=>`<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${_esc(c.produto)}</b><div style="font-size:11px;color:var(--text-2)">${fmtD(c.data)} · ${c.pesoDescong}→${c.pesoCozido}kg (${c.rendimento}%) · temp ${c.tempCoz}°C${c.pacotes?(' · '+c.pacotes+' pacotes'):''}</div></div><button class="btn btn-icon btn-sm btn-danger" onclick="delCozida('${c.id}')"><i class="fas fa-trash-alt"></i></button></div>
+    <button class="btn btn-sm" style="margin-top:7px" onclick="etiquetaCozida('${c.id}')"><i class="fas fa-print"></i> Etiqueta QR</button></div>`).join('');
+  document.getElementById('content').innerHTML=html;
+}
+// ── Rastreabilidade por QR (scan → ficha da cadeia) ──
+function rastrearQR(){ abrirScanner(code=>{ state.rastQR=_resolveQR(code); state.rastSel=null; navigate('rastreabilidade'); }, 'QR do lote (crua ou cozida)'); }
+function _fichaCadeiaHTML(q){
+  if(!q) return '';
+  if(q.tipo==='cz'){ const c=q.rec; if(!c) return `<div class="card" style="border-color:#C0392B"><b style="color:#C0392B">Lote cozido não encontrado na central.</b></div>`;
+    let h=`<div class="card" style="border:1.5px solid #C0392B">
+      <div style="font-weight:800;font-size:15px;color:#C0392B">${_esc(c.produto)} <span class="badge badge-red" style="font-size:10px">COZIDA</span></div>
+      <div style="font-size:12px;color:var(--text-2);margin:2px 0 10px">Lote ${(c.data||'').replace(/-/g,'')} · Fab ${fmtD(c.data)} · ${c.pesoDescong}→${c.pesoCozido}kg (rend ${c.rendimento}%) · cozimento ${c.tempCoz}°C${c.pacotes?(' · '+c.pacotes+'×'+c.pesoPacote+'kg'):''}</div>
+      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:var(--text-2);margin-bottom:6px">Veio desta(s) carne(s) crua(s)</div>`;
+    (c.lotesCruaInfo||[]).forEach(l=>{ const r=(state.db.recebimentos||[]).find(x=>x.id===l.id)||l;
+      h+=`<div style="border-left:3px solid #2e7d32;padding:6px 0 6px 10px;margin-bottom:6px"><b style="font-size:13px">${_esc(r.produto)}</b> <span class="badge badge-green" style="font-size:9px">CRUA</span>
+        <div style="font-size:11px;color:var(--text-2)">Fornecedor: ${_esc(r.fornecedor||'—')}${r.nf?(' · NF '+_esc(r.nf)):''} · Lote forn. ${_esc(r.lote||'—')}<br>Receb ${fmtD(r.data)}${r.temp?(' · '+_esc(r.temp)+'°C na entrega'):''}${r.validade?(' · val '+fmtD(r.validade)):''}</div></div>`; });
+    h+=`<div style="text-align:center;margin-top:8px"><img src="${_qrDataURL('PNCZ|'+c.id,4)}" style="width:110px;height:110px;opacity:.85"></div></div>`;
+    return h;
+  }
+  if(q.tipo==='cr'){ const r=q.rec; if(!r) return `<div class="card" style="border-color:#C0392B"><b style="color:#C0392B">Caixa não encontrada na central.</b></div>`;
+    return `<div class="card" style="border:1.5px solid #2e7d32">
+      <div style="font-weight:800;font-size:15px;color:#2e7d32">${_esc(r.produto)} <span class="badge badge-green" style="font-size:10px">CRUA</span></div>
+      <div style="font-size:12px;color:var(--text-2);margin-top:4px">Fornecedor: ${_esc(r.fornecedor||'—')}${r.nf?(' · NF '+_esc(r.nf)):''}<br>Lote forn. ${_esc(r.lote||'—')} · Receb ${fmtD(r.data)}${r.temp?(' · '+_esc(r.temp)+'°C'):''}${r.validade?(' · val '+fmtD(r.validade)):''}${r.volumes?(' · '+_esc(r.volumes)+' volume(s)'):''}</div>
+      <div style="text-align:center;margin-top:8px"><img src="${_qrDataURL('PNCR|'+r.id,4)}" style="width:110px;height:110px;opacity:.85"></div></div>`;
+  }
+  return `<div class="card" style="border-color:#D9922B"><b style="color:#9a6a12">Código não reconhecido:</b> ${_esc(q.raw||'')}</div>`;
 }
 
 // ── INIT ──────────────────────────────────────────────────
