@@ -571,6 +571,7 @@ function ensureDbShape(){
   if(!state.db.treinamentos) state.db.treinamentos=[];
   if(!state.db.calibracoes) state.db.calibracoes=[];
   if(!state.db.residuos) state.db.residuos=[];
+  if(!state.db.higienePessoal) state.db.higienePessoal=[];
 }
 
 async function saveData() {
@@ -615,7 +616,11 @@ function navigate(page){ state.page=page; render(); }
 
 function render() {
   if (!state.db) { renderNoData(); return; }
+  if(state.needLogin && !new URLSearchParams(location.search).get('modo')){ const _nv=document.getElementById('bottom-nav'); if(_nv) _nv.innerHTML=''; return renderLogin(); }
   renderNav();
+  if (state.page==='usuarios') return renderUsuarios();
+  if (state.page==='bpf') return renderBPF();
+  if (state.page==='tarefas') return renderTarefas();
   if (state.role!=='fiscal' && (!getResp() || state.page==='identificacao')) return renderIdentificacao();
   if (state.role!=='fiscal' && state.page==='planos') return renderPlanos();
   if (state.role!=='fiscal' && state.page==='plano_novo') return renderPlanoForm();
@@ -625,6 +630,8 @@ function render() {
     if (state.page==='carnes') return renderCarnes();
     if (state.page==='higienizacao') return renderHigienizacao();
     if (state.page==='preop') return renderPreop();
+    if (state.page==='higpessoal') return renderHigPessoal();
+    if (state.page==='tarefas') return renderTarefas();
     if (state.page==='prodlimp') return renderProdLimp();
     if (state.page==='cadastros') return renderCadastros();
     if (state.page==='fornecedores') return renderFornecedores();
@@ -658,6 +665,8 @@ function render() {
     if(p==='rastreabilidade') return renderRastreabilidade();
     if(p==='relmensal') return renderRelatorioMensal();
     if(p==='prodlimp') return renderProdLimp();
+    if(p==='higpessoal') return renderHigPessoal();
+    if(p==='tarefas') return renderTarefas();
     if(p.indexOf('mon_')===0) return renderMonitor(p.slice(4));
     if(p.indexOf('rt_')===0) return renderRT(p.slice(3));
     return renderFlaviaMenu();
@@ -674,6 +683,7 @@ function render() {
   if (state.page==='proddia') return renderProducaoDia();
   if (state.page==='recebimento') return renderRecebimento();
   if (state.page==='preop') return renderPreop();
+  if (state.page==='higpessoal') return renderHigPessoal();
   if (state.page==='prodlimp') return renderProdLimp();
   if (state.page==='cadastros') return renderCadastros();
   if (state.page==='fornecedores') return renderFornecedores();
@@ -930,7 +940,7 @@ function renderProducao() {
   const personalizadas = db.recipes.filter(r=>r.type==='personalizada');
   const tutors = [...new Set(personalizadas.map(r=>r.tutor))];
 
-  let html = renderDateBar();
+  let html = _loginBar() + renderDateBar();
 
   // ── AVISO: editando produção do histórico ──
   if(state.editingHistId){
@@ -3949,7 +3959,8 @@ function _rtStatus(key){
 
 // ── MENU INICIAL DA RENATA (agrupado por periodicidade) ──
 function renderRenataMenu(){
-  let html=modoBanner('Registros do dia a dia'); html+=respBar();
+  let html=_loginBar()+modoBanner('Registros do dia a dia'); html+=respBar();
+  html+=_tarefasBlock();
   html+=`<div style="font-size:12px;color:var(--text-2);margin:2px 2px 2px">Toque num card para abrir o registro. A cor do selo mostra o que está <b>em dia</b>, <b>pendente</b> ou <b>vencido</b>.</div>`;
   html+=_secHeader('A cada produção','fa-utensils','#9a6a12');
   html+=_menuCard('proddia','fa-clipboard-list','Produção do dia (do Gui)','Lista de produção','A cada produção','producao','#5a7a1e',null);
@@ -3957,6 +3968,7 @@ function renderRenataMenu(){
   html+=_menuCard('petiscos','fa-bone','Petiscos / mastigáveis','RE/POP5-9','A cada produção','producao','#e0a93a',_renataStatus('petiscos'));
   html+=_secHeader('Diário','fa-sun','#1b5fa8');
   html+=_menuCard('tempequip','fa-temperature-low','Temperatura dos equipamentos','RE002/POP6','Diário','diario','#3498db',_renataStatus('tempequip'));
+  html+=_menuCard('higpessoal','fa-hand-sparkles','Higiene pessoal (check de entrada)','RE/POP3','Diário — ao chegar','diario','#8e44ad',_statusTarefaChip('higpessoal'));
   html+=_menuCard('preop','fa-circle-check','Inspeção pré-operacional (liberar produção)','RE003/POP2','Diário','diario','#1b7a3c',null);
   html+=_menuCard('higienizacao','fa-spray-can-sparkles','Higienização (cronograma)','RE001/POP2','Conforme cronograma','diario','#2e7d32',_renataStatus('higienizacao'));
   html+=_secHeader('Semanal (toda sexta)','fa-calendar-week','#4e6a1a');
@@ -4943,7 +4955,8 @@ function renderMonitor(which){
 /* ---------- MENU FLÁVIA ---------- */
 // ── PAINEL DA LORIAN (RT) — agrupado por periodicidade ──
 function renderFlaviaMenu(){
-  let html=modoBanner('Responsável Técnica — painel'); html+=respBar();
+  let html=_loginBar()+modoBanner('Responsável Técnica — painel'); html+=respBar();
+  html+=`<button class="btn btn-primary btn-full" style="margin-bottom:12px;font-weight:700" onclick="navigate('bpf')"><i class="fas fa-list-check"></i> Todos os registros de BPF (tudo num lugar só)</button>`;
   html+=_secHeader('Monitorar e VERIFICAR (RT)','fa-user-check','#16a085');
   html+=`<div style="font-size:11px;color:var(--text-3);margin:-4px 2px 8px"><i class="fas fa-circle-info"></i> Veja o que a equipe lançou e registre a verificação da RT (por POP e por registro).</div>`;
   html+=_menuCard('mon_producao','fa-temperature-high','Produção — temperaturas','RE/POP5-9','A cada produção','producao','#16a085',_verifStatusPop('producao'));
@@ -6171,9 +6184,264 @@ function gerarRelatorioPeriodo(){
   toast('📄 Relatório gerado com sucesso!');
 }
 
+// ════════ LOGIN POR USUÁRIO + SENHA ════════
+// Nota: senhas ficam nos dados do app (sincronizadas pela central). Serve para organizar o acesso
+// e registrar quem fez o quê — não é segurança de banco. Troque as senhas padrão no 1º acesso.
+const ROLE_LABEL={gui:'Produção (Gui)',renata:'Registros do dia a dia',lorian:'Painel RT / Verificação',fiscal:'Fiscalização (leitura)'};
+function _defaultUsers(){ return [
+  {id:'u_flavia', nome:'Flávia', senha:'1234', role:'lorian', admin:true},
+  {id:'u_gui', nome:'Guilherme', senha:'1234', role:'gui'},
+  {id:'u_renata', nome:'Renata', senha:'1234', role:'renata'},
+  {id:'u_lorian', nome:'Lorian', senha:'1234', role:'lorian'}
+]; }
+function _users(){ if(!state.db.config) state.db.config={}; if(!state.db.config.users||!state.db.config.users.length) state.db.config.users=_defaultUsers(); return state.db.config.users; }
+function getLogin(){ try{ const r=localStorage.getItem('petnaturau-login'); return r?JSON.parse(r):null; }catch(e){ return null; } }
+function setLogin(u){ try{ localStorage.setItem('petnaturau-login', JSON.stringify(u)); }catch(e){} }
+function logout(){ try{ localStorage.removeItem('petnaturau-login'); }catch(e){} state.loginUser=null; state.loggedAdmin=false; state.needLogin=true; state.loginSel=null; render(); }
+function selLoginUser(id){ state.loginSel=id; state.loginErr=''; render(); }
+function doLogin(){
+  const id=state.loginSel; const u=_users().find(x=>x.id===id); if(!u){ toast('Escolha seu nome'); return; }
+  const senha=(document.getElementById('login-senha')||{}).value||'';
+  if((''+(u.senha||''))!==(''+senha)){ state.loginErr='Senha incorreta'; render(); return; }
+  const lg={id:u.id, nome:u.nome, role:u.role, admin:!!u.admin};
+  setLogin(lg); setResp(u.nome);
+  state.loginUser=lg; state.loggedAdmin=!!u.admin; state.role=u.role; state.needLogin=false; state.loginErr='';
+  state.page=(u.role==='renata'||u.role==='lorian'||u.role==='fiscal')?'menu':'producao';
+  logAudit('login', u.nome+' ('+(ROLE_LABEL[u.role]||u.role)+')');
+  render();
+}
+function renderLogin(){
+  const users=_users();
+  let html=`<div style="max-width:420px;margin:0 auto;padding-top:14px">
+    <div style="text-align:center;margin-bottom:18px"><img src="${_BRAND_LOGO_SRC()}" alt="PetNaturau" style="height:54px"></div>
+    <div class="card">
+      <div style="font-family:'Coolvetica','DM Sans',sans-serif;font-size:20px;margin-bottom:4px">Entrar</div>
+      <div style="font-size:12px;color:var(--text-2);margin-bottom:14px">Escolha seu nome e digite sua senha. Seu nome fica registrado em cada lançamento.</div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">`;
+  html+=users.map(u=>`<button class="btn" style="justify-content:flex-start;gap:10px;padding:12px 14px;${state.loginSel===u.id?'background:var(--green-light);border-color:var(--green-dark);color:var(--green-dark);font-weight:700':''}" onclick="selLoginUser('${u.id}')">
+      <i class="fas ${u.admin?'fa-user-shield':'fa-user'}" style="width:18px"></i> ${_esc(u.nome)} <span style="font-size:11px;color:var(--text-3);font-weight:400;margin-left:auto">${u.admin?'Admin':''} ${ROLE_LABEL[u.role]||''}</span></button>`).join('');
+  html+=`</div>`;
+  if(state.loginSel){
+    html+=`<div class="field"><label>Senha</label><input type="password" id="login-senha" placeholder="Sua senha" onkeydown="if(event.key==='Enter')doLogin()"></div>`;
+    if(state.loginErr) html+=`<div style="color:#C0392B;font-size:12px;margin-bottom:8px"><i class="fas fa-circle-exclamation"></i> ${state.loginErr}</div>`;
+    html+=`<button class="btn btn-primary btn-full" onclick="doLogin()"><i class="fas fa-right-to-bracket"></i> Entrar</button>`;
+  }
+  html+=`<div style="font-size:11px;color:var(--text-3);margin-top:12px;text-align:center">Senha padrão no 1º acesso: <b>1234</b> — troque depois em “Usuários e senhas”.</div>
+    </div></div>`;
+  document.getElementById('content').innerHTML=html;
+}
+function _BRAND_LOGO_SRC(){ const img=document.querySelector('.brand-logo'); return img?img.src:''; }
+// barra de login/admin no topo das telas iniciais
+function _loginBar(){
+  const lg=state.loginUser||getLogin(); if(!lg) return '';
+  let h=`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:8px 12px;margin-bottom:12px">
+    <i class="fas ${lg.admin?'fa-user-shield':'fa-user'}" style="color:var(--orange-dark)"></i>
+    <span style="font-size:13px;font-weight:700">${_esc(lg.nome)}</span>`;
+  if(lg.admin){
+    h+=`<span style="font-size:11px;color:var(--text-3)">· ver como:</span>`;
+    ['gui','renata','lorian'].forEach(r=>{ h+=`<button class="btn btn-sm" style="padding:4px 10px;font-size:11px;${state.role===r?'background:var(--orange);color:#fff;border-color:var(--orange)':''}" onclick="adminVer('${r}')">${({gui:'Produção',renata:'Registros',lorian:'Painel RT'})[r]}</button>`; });
+    h+=`<button class="btn btn-sm" style="padding:4px 10px;font-size:11px;background:#edf4e0;border-color:#2e7d32;color:#2e7d32;font-weight:700" onclick="navigate('bpf')"><i class="fas fa-list-check"></i> Todos os registros BPF</button>`;
+    h+=`<button class="btn btn-sm" style="padding:4px 10px;font-size:11px" onclick="navigate('usuarios')"><i class="fas fa-users-gear"></i> Usuários</button>`;
+  }
+  h+=`<button class="btn btn-sm" style="margin-left:auto;padding:4px 10px;font-size:11px;border-color:#C0392B;color:#C0392B" onclick="logout()"><i class="fas fa-right-from-bracket"></i> Sair</button></div>`;
+  return h;
+}
+function adminVer(role){ if(!(state.loginUser&&state.loginUser.admin)){ return; } state.role=role; state.page=(role==='renata'||role==='lorian')?'menu':'producao'; render(); }
+// ── GESTÃO DE USUÁRIOS E SENHAS (admin) ──
+function setUserField(id,field,val){ const u=_users().find(x=>x.id===id); if(u){ u[field]=val; } }
+function salvarUsuarios(){ saveData(); toast('✅ Usuários e senhas salvos'); render(); }
+function addUsuario(){ const nome=prompt('Nome do novo usuário:'); if(!nome) return; _users().push({id:'u_'+Date.now(), nome:nome.trim(), senha:'1234', role:'renata'}); saveData(); render(); }
+function delUsuario(id){ const u=_users().find(x=>x.id===id); if(u&&u.admin){ toast('⚠️ Não dá pra apagar o admin'); return; } if(!confirm('Apagar este usuário?')) return; state.db.config.users=_users().filter(x=>x.id!==id); saveData(); render(); }
+function renderUsuarios(){
+  if(!(state.loginUser&&state.loginUser.admin)){ state.role=state.role||'gui'; return render(); }
+  const users=_users();
+  let html=_voltar()+_regHeader('Usuários e senhas','Admin','Acesso da equipe','#1F6F8B',null);
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Cada pessoa entra com seu nome e senha. O <b>papel</b> define o que ela vê. (As senhas ficam nos dados do app — serve para organizar o acesso, não é segurança forte.)</div>`;
+  html+=users.map(u=>`<div class="pkt-section" style="padding:12px 13px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:14px"><i class="fas ${u.admin?'fa-user-shield':'fa-user'}" style="color:var(--orange-dark);margin-right:6px"></i>${_esc(u.nome)}</b>${u.admin?'<span class="badge" style="background:#fdeee1;color:#e2732b;font-size:10px">Admin</span>':`<button class="btn btn-icon btn-sm btn-danger" onclick="delUsuario('${u.id}')"><i class="fas fa-trash-alt"></i></button>`}</div>
+    <div class="row2"><div class="field" style="margin-bottom:0"><label>Nome</label><input type="text" value="${_esc(u.nome)}" onchange="setUserField('${u.id}','nome',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Senha</label><input type="text" value="${_esc(u.senha)}" onchange="setUserField('${u.id}','senha',this.value)"></div></div>
+    <div class="field" style="margin-top:8px"><label>Papel (o que vê)</label><select onchange="setUserField('${u.id}','role',this.value)"><option value="gui"${u.role==='gui'?' selected':''}>Produção (Gui)</option><option value="renata"${u.role==='renata'?' selected':''}>Registros do dia a dia</option><option value="lorian"${u.role==='lorian'?' selected':''}>Painel RT / Verificação</option><option value="fiscal"${u.role==='fiscal'?' selected':''}>Fiscalização (só leitura)</option></select></div>
+  </div>`).join('');
+  html+=`<div style="display:flex;gap:8px;margin-top:10px"><button class="btn btn-full" onclick="addUsuario()"><i class="fas fa-user-plus"></i> Adicionar usuário</button><button class="btn btn-primary btn-full" onclick="salvarUsuarios()"><i class="fas fa-save"></i> Salvar</button></div>`;
+  document.getElementById('content').innerHTML=html;
+}
+
+// ════════ HUB "TODOS OS REGISTROS DE BPF" ════════
+// Admin (Flávia) acessa qualquer registro de um lugar só; troca o papel automaticamente.
+function irPara(page, role){
+  if(state.loginUser && state.loginUser.admin && role){ state.role=role; }
+  navigate(page);
+}
+const BPF_HUB=[
+  {sec:'A cada produção / diário', ic:'fa-sun', cor:'#1b5fa8', itens:[
+    {p:'higpessoal', r:'renata', t:'Higiene pessoal (check de entrada)', c:'RE/POP3', i:'fa-hand-sparkles'},
+    {p:'proddia', r:'renata', t:'Produção do dia (do Gui)', c:'Lista de produção', i:'fa-clipboard-list'},
+    {p:'comidas', r:'renata', t:'Comidas — temperaturas de cozimento', c:'RE/POP5-9', i:'fa-utensils'},
+    {p:'tempequip', r:'renata', t:'Temperatura dos equipamentos', c:'RE002/POP6', i:'fa-temperature-low'},
+    {p:'preop', r:'renata', t:'Inspeção pré-operacional (liberar produção)', c:'RE003/POP2', i:'fa-circle-check'},
+    {p:'higienizacao', r:'renata', t:'Higienização (cronograma por frequência)', c:'RE001/POP2', i:'fa-spray-can-sparkles'},
+  ]},
+  {sec:'Semanal · quinzenal · mensal', ic:'fa-calendar-week', cor:'#4e6a1a', itens:[
+    {p:'carnes', r:'renata', t:'Carnes de sexta', c:'RE002/POP5-9', i:'fa-drumstick-bite'},
+    {p:'inventario', r:'renata', t:'Inventário (insumos, embalagens, etiquetas)', c:'RE/POP1', i:'fa-boxes-stacked'},
+    {p:'conduta', r:'renata', t:'Conduta / higiene do colaborador', c:'RE005/POP3', i:'fa-user-check'},
+    {p:'agua', r:'renata', t:'Análise de água — cloro, pH, E. coli', c:'RE001/POP4', i:'fa-droplet'},
+    {p:'manutencao', r:'renata', t:'Manutenção / quebras', c:'RE001/POP6', i:'fa-screwdriver-wrench'},
+  ]},
+  {sec:'Quando ocorrer', ic:'fa-triangle-exclamation', cor:'#a9561a', itens:[
+    {p:'recebimento', r:'gui', t:'Recebimento (POP1 Rev04)', c:'RE001/POP1', i:'fa-truck-ramp-box'},
+    {p:'pragas', r:'renata', t:'Pragas e iscas', c:'RE001/POP7', i:'fa-bug'},
+    {p:'residuos', r:'renata', t:'Resíduos / coleta de papelão', c:'RE001/POP8', i:'fa-recycle'},
+  ]},
+  {sec:'Cadastros', ic:'fa-folder-open', cor:'#1F6F8B', itens:[
+    {p:'fornecedores', r:'renata', t:'Fornecedores (status + documentos)', c:'RE002/POP1', i:'fa-truck'},
+    {p:'prestadores', r:'renata', t:'Prestadores de serviço', c:'POP1', i:'fa-helmet-safety'},
+    {p:'prodlimp', r:'renata', t:'Produtos de limpeza + FISPQ', c:'RE002/POP2', i:'fa-bottle-droplet'},
+    {p:'calibracoes', r:'renata', t:'Equipamentos e calibrações', c:'RE002/POP6', i:'fa-ruler-combined'},
+    {p:'treinamentos', r:'renata', t:'Treinamentos da equipe', c:'RE001/POP3', i:'fa-chalkboard-user'},
+  ]},
+  {sec:'Relatórios e rastreabilidade', ic:'fa-file-pdf', cor:'#e2732b', itens:[
+    {p:'relmensal', r:'renata', t:'Relatório mensal oficial (PDF)', c:'Imprimir e arquivar', i:'fa-file-pdf'},
+    {p:'rastreabilidade', r:'renata', t:'Rastreabilidade — localizar lote', c:'POP9', i:'fa-magnifying-glass-chart'},
+    {p:'planos', r:'lorian', t:'Planos de ação (5W2H)', c:'Não conformidades', i:'fa-clipboard-list'},
+    {p:'auditoria', r:'lorian', t:'Trilha de auditoria', c:'Quem fez o quê', i:'fa-list-check'},
+  ]},
+];
+function renderBPF(){
+  let html=_loginBar()+_regHeader('Todos os registros de BPF','Boas Práticas de Fabricação','Acesso completo','#2e7d32',null);
+  html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#fdf7ec;border-color:#D9922B;color:#9a6a12;font-weight:700" onclick="irPara('tarefas','renata')"><i class="fas fa-list-check"></i> Tarefas de hoje (o que está pendente)</button>`;
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:6px">Tudo o que o MAPA pede, num lugar só. Toque para abrir o registro.</div>`;
+  BPF_HUB.forEach(g=>{
+    html+=_secHeader(g.sec, g.ic, g.cor);
+    html+=g.itens.map(it=>`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:8px;cursor:pointer;padding:12px 13px" onclick="irPara('${it.p}','${it.r}')">
+      <div style="width:42px;height:42px;border-radius:11px;background:${g.cor};display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto;font-size:16px"><i class="fas ${it.i}"></i></div>
+      <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:14px;line-height:1.25">${it.t}</div><div style="font-size:10px;color:var(--text-3);margin-top:2px">${it.c}</div></div>
+      <i class="fas fa-chevron-right" style="color:var(--text-3);flex:0 0 auto"></i></button>`).join('');
+  });
+  document.getElementById('content').innerHTML=html;
+}
+
+// ════════ HIGIENE PESSOAL DIÁRIA (check de entrada) ════════
+const HIGPESSOAL_ITENS=[
+  'Uniforme limpo e completo',
+  'Touca / cabelo totalmente protegido',
+  'Barba feita ou protegida',
+  'Unhas curtas, limpas e sem esmalte',
+  'Sem cílios postiços / maquiagem',
+  'Sem adornos (anéis, brincos, relógio, piercing)',
+  'Calçado adequado e limpo',
+  'Mãos e antebraços higienizados',
+  'Sem ferimentos expostos / sem sintomas de doença'
+];
+function setHigPessoal(k,v){ if(!state.higPessoalEdit) state.higPessoalEdit={itens:{}}; if(k==='_obs') state.higPessoalEdit.obs=v; else if(k==='_colab') state.higPessoalEdit.colaborador=v; else if(k==='_data') state.higPessoalEdit.data=v; else state.higPessoalEdit.itens[k]=v; render(); }
+function salvarHigPessoal(){
+  const e=state.higPessoalEdit||{itens:{}}; const it=e.itens||{};
+  const faltam=HIGPESSOAL_ITENS.filter((_,i)=>!it[i]);
+  if(faltam.length){ toast('⚠️ Responda os '+HIGPESSOAL_ITENS.length+' itens (faltam '+faltam.length+')'); return; }
+  const temNC=HIGPESSOAL_ITENS.some((_,i)=>it[i]==='nc');
+  if(temNC && !((e.obs||'').trim())){ toast('⚠️ Tem não conformidade — descreva a ação (ex.: corrigir antes de entrar)'); return; }
+  if(!state.db.higienePessoal) state.db.higienePessoal=[];
+  state.db.higienePessoal.push({ id:'hp'+Date.now(), data:e.data||state.today.date, colaborador:(e.colaborador||getResp()||'').trim(), itens:it, obs:(e.obs||'').trim(), conforme:!temNC, responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR') });
+  logAudit('higiene pessoal (entrada)', (e.colaborador||getResp()||'')+' — '+(temNC?'com não conformidade':'conforme'));
+  saveData(); toast(temNC?'⚠️ Registrado com não conformidade':'✅ Higiene pessoal OK'); state.higPessoalEdit=null; navigate('menu');
+}
+function renderHigPessoal(){
+  const e=state.higPessoalEdit||{itens:{}}; const it=e.itens||{};
+  const temNC=HIGPESSOAL_ITENS.some((_,i)=>it[i]==='nc');
+  let html=_voltar()+_regHeader('Higiene pessoal — check de entrada','RE/POP3','Diário — ao chegar','#8e44ad',_statusTarefaChip('higpessoal'));
+  html+=`<div class="card"><div class="row2"><div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setHigPessoal('_data',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Colaborador(a)</label><input type="text" placeholder="Nome" value="${_esc(e.colaborador||getResp()||'')}" oninput="setHigPessoal('_colab',this.value)"></div></div>
+    <div style="font-size:12px;color:var(--text-2);margin:10px 0 2px">Confira cada item ao chegar. Marque <b style="color:#2e7d32">OK</b> ou <b style="color:#C0392B">Não conforme</b>.</div>`;
+  HIGPESSOAL_ITENS.forEach((q,i)=>{ const cur=it[i]||'';
+    html+=`<div style="margin-top:9px"><div style="font-size:13px;font-weight:600;margin-bottom:5px">${i+1}. ${q}</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn" style="flex:1;padding:9px;font-weight:700;${cur==='ok'?'background:#2e7d32;color:#fff;border-color:#2e7d32':''}" onclick="setHigPessoal(${i},'ok')">OK</button>
+        <button class="btn" style="flex:1;padding:9px;font-weight:700;${cur==='nc'?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="setHigPessoal(${i},'nc')">Não conforme</button>
+      </div></div>`;
+  });
+  html+=`<div class="field" style="margin-top:12px"><label>Observação / ação${temNC?' (obrigatória)':''}</label><input type="text" placeholder="${temNC?'O que foi corrigido antes de entrar?':'Opcional'}" value="${_esc(e.obs||'')}" oninput="setHigPessoal('_obs',this.value)"></div>`;
+  if(temNC) html+=`<div style="background:#fbebe9;border:1px solid #C0392B;border-radius:9px;padding:9px 12px;margin-top:6px;font-size:12px;color:#922"><i class="fas fa-triangle-exclamation"></i> Corrija a não conformidade (ex.: tirar o adorno, refazer a barba, trocar o calçado) antes de iniciar a manipulação.</div>`;
+  html+=`<button class="btn btn-primary btn-full" style="margin-top:10px;background:#8e44ad;border-color:#8e44ad" onclick="salvarHigPessoal()"><i class="fas fa-save"></i> Registrar check de entrada</button></div>`;
+  const regs=[...(state.db.higienePessoal||[])].reverse().slice(0,10);
+  html+=`<div style="font-weight:700;margin:14px 4px 8px">Últimos checks</div>`;
+  if(!regs.length) html+=`<div class="empty"><i class="fas fa-hand-sparkles"></i><p>Nenhum check ainda.</p></div>`;
+  else html+=regs.map(r=>`<div class="pkt-section" style="padding:10px 13px"><div style="display:flex;justify-content:space-between"><b style="font-size:13px">${fmtD(r.data)} · ${_esc(r.colaborador||'—')}</b><span class="badge" style="background:${r.conforme?'#e7f4e7':'#fbebe9'};color:${r.conforme?'#2e7d32':'#C0392B'};font-size:10px">${r.conforme?'CONFORME':'NÃO CONF.'}</span></div>${r.obs?`<div style="font-size:11px;color:var(--text-2);margin-top:3px">${_esc(r.obs)}</div>`:''}</div>`).join('');
+  document.getElementById('content').innerHTML=html;
+}
+// ════════ TAREFAS DE HOJE (por frequência) ════════
+const TAREFAS=[
+  {key:'higpessoal',page:'higpessoal',label:'Higiene pessoal (ao chegar)',freq:'Diário',icon:'fa-hand-sparkles',cor:'#8e44ad',when:'diario'},
+  {key:'preop',page:'preop',label:'Inspeção pré-operacional',freq:'Diário',icon:'fa-circle-check',cor:'#1b7a3c',when:'diario'},
+  {key:'tempequip',page:'tempequip',label:'Temperatura dos equipamentos',freq:'Diário',icon:'fa-temperature-low',cor:'#3498db',when:'diario'},
+  {key:'higienizacao',page:'higienizacao',label:'Higienização',freq:'Diário',icon:'fa-spray-can-sparkles',cor:'#2e7d32',when:'diario'},
+  {key:'comidas',page:'comidas',label:'Temperaturas de cozimento',freq:'A cada produção',icon:'fa-utensils',cor:'#7a9b2e',when:'producao'},
+  {key:'inventario',page:'inventario',label:'Inventário da semana',freq:'Sexta',icon:'fa-boxes-stacked',cor:'#d35400',when:'sexta'},
+  {key:'carnes',page:'carnes',label:'Carnes de sexta',freq:'Sexta',icon:'fa-drumstick-bite',cor:'#C0392B',when:'sexta'},
+  {key:'agua',page:'agua',label:'Análise de água (cloro/pH)',freq:'Quinzenal',icon:'fa-droplet',cor:'#2980b9',when:'quinzenal'},
+  {key:'conduta',page:'conduta',label:'Conduta do colaborador',freq:'Mensal',icon:'fa-user-check',cor:'#8e44ad',when:'mensal'}
+];
+function _taskDone(key){
+  const today=state.today.date||todayStr();
+  if(key==='higpessoal') return (state.db.higienePessoal||[]).some(r=>r.data===today);
+  if(key==='preop') return (state.db.inspecaoPreOp||[]).some(r=>r.data===today);
+  const st=_renataStatus(key); return !!(st&&st.k==='ok');
+}
+function _taskDue(t){
+  const today=state.today.date||todayStr(); const dow=new Date(today+'T00:00:00').getDay();
+  if(t.when==='diario') return true;
+  if(t.when==='producao'){ const st=_renataStatus('comidas'); return !!(st&&st.k!=='none'); }
+  if(t.when==='sexta'){ if(dow===5) return true; const st=_renataStatus(t.key==='carnes'?'inventario':t.key); return !!(st&&st.k==='venc'); }
+  if(t.when==='quinzenal'){ const arr=(state.db.agua||[]).map(a=>a.data).filter(Boolean).sort(); const last=arr[arr.length-1]; if(!last) return true; const d=Math.round((new Date(today+'T00:00:00')-new Date(last+'T00:00:00'))/86400000); return d>=14; }
+  if(t.when==='mensal'){ return !_taskDone('conduta'); }
+  return true;
+}
+function _statusTarefaChip(key){ return _taskDone(key)?{k:'ok',label:'feito hoje'}:{k:'pend',label:'pendente'}; }
+function _tarefasDeHoje(){ return TAREFAS.filter(_taskDue).map(t=>Object.assign({},t,{done:_taskDone(t.key)})); }
+// bloco compacto p/ topo do menu
+function _tarefasBlock(){
+  const ts=_tarefasDeHoje(); if(!ts.length) return '';
+  const pend=ts.filter(t=>!t.done).length;
+  let h=`<div style="border:1.5px solid ${pend?'#D9922B':'#2e7d32'};border-radius:14px;padding:12px 13px;margin-bottom:14px;background:${pend?'#fdf7ec':'#f1f8f1'}">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+      <div style="font-weight:800;font-size:14px;color:${pend?'#9a6a12':'#2e7d32'}"><i class="fas fa-list-check"></i> Tarefas de hoje</div>
+      <span style="font-size:12px;font-weight:700;color:${pend?'#9a6a12':'#2e7d32'}">${ts.length-pend}/${ts.length} feitas</span>
+    </div>`;
+  h+=ts.map(t=>`<button onclick="irPara('${t.page}','renata')" style="display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:#fff;border:1px solid var(--border);border-radius:10px;padding:9px 11px;margin-bottom:6px;cursor:pointer">
+      <i class="fas ${t.done?'fa-circle-check':'fa-circle'}" style="color:${t.done?'#2e7d32':'#c9ccc2'};font-size:17px"></i>
+      <div style="flex:1;min-width:0"><div style="font-weight:600;font-size:13px;${t.done?'color:var(--text-3);text-decoration:line-through':''}">${t.label}</div><div style="font-size:10px;color:var(--text-3)">${t.freq}</div></div>
+      ${t.done?'':`<span style="font-size:10px;font-weight:700;color:#9a6a12;background:#fbf0dd;padding:2px 8px;border-radius:10px">fazer</span>`}
+    </button>`).join('');
+  h+=`<button class="btn btn-sm btn-full" style="margin-top:2px" onclick="navigate('tarefas')"><i class="fas fa-arrow-right"></i> Abrir painel de tarefas</button></div>`;
+  return h;
+}
+function renderTarefas(){
+  const today=state.today.date||todayStr();
+  let html=_loginBar()+_regHeader('Tarefas de hoje','Rotina BPF',fmtDate(today),'#2e7d32',null);
+  const ts=TAREFAS.map(t=>Object.assign({},t,{done:_taskDone(t.key),due:_taskDue(t)}));
+  const hoje=ts.filter(t=>t.due); const pend=hoje.filter(t=>!t.done);
+  html+=`<div style="font-size:13px;color:var(--text-2);margin-bottom:10px">${pend.length?`Você tem <b style="color:#9a6a12">${pend.length} tarefa(s) pendente(s)</b> hoje.`:`<b style="color:#2e7d32">Tudo em dia por hoje! 🎉</b>`}</div>`;
+  const card=(t)=>`<button onclick="irPara('${t.page}','renata')" class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:8px;cursor:pointer;padding:11px 13px">
+    <div style="width:40px;height:40px;border-radius:11px;background:${t.cor};display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto"><i class="fas ${t.icon}"></i></div>
+    <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:14px;${t.done?'color:var(--text-3)':''}">${t.label}</div><div style="font-size:11px;color:var(--text-3)">${t.freq}</div></div>
+    <span class="badge" style="background:${t.done?'#e7f4e7':'#fbf0dd'};color:${t.done?'#2e7d32':'#9a6a12'};font-size:10px">${t.done?'✓ feito':'fazer'}</span></button>`;
+  if(pend.length){ html+=_secHeader('Pendentes hoje','fa-clock','#D9922B'); html+=pend.map(card).join(''); }
+  const feitas=hoje.filter(t=>t.done);
+  if(feitas.length){ html+=_secHeader('Já feitas hoje','fa-circle-check','#2e7d32'); html+=feitas.map(card).join(''); }
+  const depois=ts.filter(t=>!t.due);
+  if(depois.length){ html+=_secHeader('Fora da frequência de hoje','fa-calendar','#8a95a1'); html+=depois.map(card).join(''); }
+  document.getElementById('content').innerHTML=html;
+}
+
 // ── INIT ──────────────────────────────────────────────────
 try{ const _cp=new URLSearchParams(location.search).get('central'); if(_cp){ localStorage.setItem('petnaturau-central', decodeURIComponent(_cp)); } }catch(e){}
+const _modoParam = new URLSearchParams(location.search).get('modo');
 state.role = getModo();
+if(!_modoParam){
+  const _lg=getLogin();
+  if(_lg){ state.loginUser=_lg; state.loggedAdmin=!!_lg.admin; state.role=_lg.role; if(_lg.nome) setResp(_lg.nome); }
+  else { state.needLogin=true; }
+}
 state.page = (state.role==='renata'||state.role==='lorian'||state.role==='fiscal') ? 'menu' : 'producao';
 try{ history.replaceState(null,'',location.pathname+location.hash); }catch(e){}
 if (getCentral()) {
