@@ -3313,30 +3313,58 @@ function confirmDeleteHist(id){
 }
 
 // ── TEMPERATURAS DO COZIMENTO (COMIDAS) — Renata preenche online ──
+// puxa a temperatura de cozimento da proteína (do cozimento de carnes da sexta, dentro da semana)
+function _tempProteinaDaSemana(nome, prodDate){
+  const base=(prodDate||state.today.date||todayStr());
+  let alvo=''; try{ alvo=_fifoKey(nome); }catch(e){ alvo=(nome||'').toLowerCase(); }
+  let best=null;
+  (state.db.carnesCozidas||[]).forEach(c=>{
+    if(!c.data||c.data>base) return;
+    const dd=Math.round((new Date(base+'T00:00:00')-new Date(c.data+'T00:00:00'))/86400000);
+    if(dd>10) return;
+    let pk=''; try{ pk=_fifoKey((c.produto||'').replace(/cozid[oa]s?/ig,'')); }catch(e){ pk=(c.produto||'').toLowerCase(); }
+    const tokA=(alvo||'').split(/\s+/).filter(t=>t.length>2), tokB=(pk||'').split(/\s+/).filter(t=>t.length>2);
+    const match=alvo&&pk&&(pk.indexOf(alvo)>=0||alvo.indexOf(pk)>=0||tokA.some(t=>tokB.indexOf(t)>=0));
+    if(match){ const t=((c.temps&&c.temps[0]&&c.temps[0].t)||c.tempCoz||''); if((''+t).trim() && (!best||c.data>best.data)) best={data:c.data, temp:t}; }
+  });
+  return best||{};
+}
 function fillComidaTemps(id){
   const h=(state.db.history||[]).find(x=>x.id===id); if(!h) return;
   const mp=computeMP(h.selected||{});
-  // rastreáveis = tudo de origem animal + ovo + queijo (proteína). Legumes/verduras/frutas ficam de fora.
-  const rastre=mp.filter(e=>e.cat==='proteina');
-  if(!rastre.length){ toast('Sem matérias-primas rastreáveis nesse dia'); return; }
+  const prot=mp.filter(e=>e.cat==='proteina');
+  const veg=mp.filter(e=>e.cat==='vegetal');
+  if(!prot.length&&!veg.length){ toast('Sem matérias-primas para medir nesse dia'); return; }
   if(!h.temps) h.temps={};
-  const rows=rastre.map(e=>{
-    const fl=fifoLookup(e.name); const val=(h.temps[e.name]||'');
-    const nm=e.name.replace(/'/g,"\\'");
+  const protRow=e=>{
+    const fl=fifoLookup(e.name); const nm=e.name.replace(/'/g,"\\'");
     const cozida = !e.raw && !/ricota|cottage|queijo|mussarela|parmes/i.test(e.name);
+    const auto = cozida?_tempProteinaDaSemana(e.name,h.date):{};
+    if(cozida && !(h.temps[e.name]&&(''+h.temps[e.name]).trim()) && auto.temp) h.temps[e.name]=auto.temp; // puxa da sexta
+    const val=(h.temps[e.name]||'');
     const parts=[fl.marca&&('Marca '+fl.marca), fl.lote&&('Lote '+fl.lote), fl.fornecedor&&('Forn. '+fl.fornecedor), fl.nf&&('NF '+fl.nf)].filter(Boolean);
     const loteLine = parts.length
-      ? `<div style="font-size:11px;color:var(--text-2);margin:3px 0 ${cozida?'6px':'2px'}"><i class="fas fa-tag" style="color:#8e44ad"></i> ${parts.join(' · ')} <span style="color:var(--text-3)">(FIFO)</span></div>`
-      : `<div style="font-size:11px;margin:3px 0 ${cozida?'6px':'2px'};color:#C0392B"><i class="fas fa-triangle-exclamation"></i> sem recebimento lançado (lote em branco)</div>`;
+      ? `<div style="font-size:11px;color:var(--text-2);margin:3px 0 ${cozida?'4px':'2px'}"><i class="fas fa-tag" style="color:#8e44ad"></i> ${parts.join(' · ')} <span style="color:var(--text-3)">(FIFO)</span></div>`
+      : `<div style="font-size:11px;margin:3px 0 ${cozida?'4px':'2px'};color:#C0392B"><i class="fas fa-triangle-exclamation"></i> sem recebimento lançado (lote em branco)</div>`;
+    const autoNote = (cozida&&auto.temp)?`<div style="font-size:10px;color:#2e7d32;margin-top:3px"><i class="fas fa-wand-magic-sparkles"></i> Puxado do cozimento de ${fmtD(auto.data)}. Se houve cozimento pontual, altere acima.</div>`:'';
     return `<div style="padding:9px 0;border-bottom:1px solid var(--border)">
       <div style="font-size:13px;font-weight:700">${e.name}${cozida?'':' <span style="font-size:10px;font-weight:600;color:var(--text-3)">· só lote</span>'}</div>
       ${loteLine}
-      ${cozida?`<input type="text" inputmode="decimal" placeholder="Temp. cozimento °C (mín. 74)" value="${(''+val).replace(/"/g,'&quot;')}" oninput="_setComidaTemp('${id}','${nm}',this.value)" style="width:100%">`:''}
+      ${cozida?`<input type="text" inputmode="decimal" placeholder="Temp. cozimento °C (mín. 74)" value="${(''+val).replace(/"/g,'&quot;')}" oninput="_setComidaTemp('${id}','${nm}',this.value)" style="width:100%">${autoNote}`:''}
     </div>`;
-  }).join('');
-  openModal(`<div class="modal-title">Temperaturas e lote — ${h.dateStr||h.date} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>
-    <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Temperatura de cozimento (mín. 74 °C) nas proteínas cozidas. Marca, lote, fornecedor e NF vêm automáticos do recebimento (FIFO). Queijo, ovo e carnes cruas mostram só o lote. Legumes, verduras e frutas não entram aqui.</div>
-    ${rows}
+  };
+  const vegRow=e=>{ const nm=e.name.replace(/'/g,"\\'"); const val=(h.temps[e.name]||'');
+    return `<div style="padding:9px 0;border-bottom:1px solid var(--border)">
+      <div style="font-size:13px;font-weight:700">${e.name} <span style="font-size:10px;font-weight:600;color:var(--text-3)">· medir</span></div>
+      <input type="text" inputmode="decimal" placeholder="Temp. °C" value="${(''+val).replace(/"/g,'&quot;')}" oninput="_setComidaTemp('${id}','${nm}',this.value)" style="width:100%;margin-top:4px">
+    </div>`; };
+  const _sec=(t)=>`<div style="font-size:11px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--text-2);margin:12px 0 4px">${t}</div>`;
+  let body='';
+  if(prot.length){ body+=_sec('Proteínas (cozidas na sexta)')+prot.map(protRow).join(''); }
+  if(veg.length){ body+=_sec('Arroz, legumes, vegetais e tubérculos')+veg.map(vegRow).join(''); }
+  openModal(`<div class="modal-title">Temperaturas — ${h.dateStr||h.date} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">As <b>proteínas</b> já vêm com a temperatura do <b>cozimento da sexta</b> (altere se houve cozimento pontual). <b>Arroz, legumes, vegetais e tubérculos</b> você mede. <b>Óleo, suplementos e temperos</b> não entram. Marca/lote/fornecedor/NF vêm do recebimento (FIFO).</div>
+    ${body}
     <button class="btn btn-primary btn-full" style="margin-top:12px" onclick="saveComidaTemps('${id}')"><i class="fas fa-save"></i> Salvar temperaturas</button>`);
 }
 function _setComidaTemp(id,name,val){
@@ -6508,13 +6536,30 @@ const HIGPESSOAL_ITENS=[
   'Mãos e antebraços higienizados',
   'Sem ferimentos expostos / sem sintomas de doença'
 ];
+// mesma ordem de HIGPESSOAL_ITENS, mas escrito como NÃO CONFORMIDADE (o problema)
+const HIGPESSOAL_NC=[
+  'Uniforme sujo ou incompleto',
+  'Touca / cabelo não protegido',
+  'Barba por fazer / desprotegida',
+  'Unhas grandes, sujas ou com esmalte',
+  'Com cílios postiços / maquiagem',
+  'Com adornos (anéis, brincos, relógio, piercing)',
+  'Calçado inadequado ou sujo',
+  'Mãos / antebraços não higienizados',
+  'Ferimento exposto / sintoma de doença'
+];
 function _colaboradores(){ if(!state.db.config) state.db.config={}; if(!state.db.config.colaboradores||!state.db.config.colaboradores.length) state.db.config.colaboradores=(_users()||[]).map(u=>u.nome); return state.db.config.colaboradores; }
 function hpEnsure(){ if(!state.higPessoalEdit){ state.higPessoalEdit={presentes:{}, ncs:[], ncDraft:{}}; _colaboradores().forEach(n=>state.higPessoalEdit.presentes[n]=true); } if(!state.higPessoalEdit.ncs) state.higPessoalEdit.ncs=[]; if(!state.higPessoalEdit.ncDraft) state.higPessoalEdit.ncDraft={}; if(!state.higPessoalEdit.presentes) state.higPessoalEdit.presentes={}; return state.higPessoalEdit; }
 function setHigP(f,v){ hpEnsure()[f]=v; }
 function togglePresente(n){ const e=hpEnsure(); e.presentes[n]=!e.presentes[n]; render(); }
 function addColab(){ const nome=prompt('Nome do colaborador:'); if(!nome) return; const L=_colaboradores(); if(!L.includes(nome.trim())) L.push(nome.trim()); hpEnsure().presentes[nome.trim()]=true; saveData(); render(); }
-function setNcDraft(f,v){ hpEnsure().ncDraft[f]=v; }
-function addNC(){ const e=hpEnsure(); const d=e.ncDraft||{}; if(!d.item){ toast('⚠️ Escolha o item'); return; } if(!d.colab){ toast('⚠️ Escolha o colaborador'); return; } e.ncs.push({colaborador:d.colab, item:d.item, obs:(d.obs||'').trim()}); e.ncDraft={}; render(); }
+function setNcDraft(f,v){ const d=hpEnsure().ncDraft; d[f]=v; if(f==='colab') render(); }
+function toggleNcItem(it){ const d=hpEnsure().ncDraft; if(!d.items) d.items={}; d.items[it]=!d.items[it]; render(); }
+function addNC(){ const e=hpEnsure(); const d=e.ncDraft||{}; if(!d.colab){ toast('⚠️ Escolha o colaborador'); return; }
+  const marcados=Object.keys(d.items||{}).filter(k=>d.items[k]);
+  if(!marcados.length){ toast('⚠️ Marque ao menos um problema'); return; }
+  marcados.forEach(it=>{ e.ncs.push({colaborador:d.colab, item:it, obs:(d.obs||'').trim()}); });
+  e.ncDraft={}; toast('✅ '+marcados.length+' problema(s) de '+d.colab); render(); }
 function remNC(i){ hpEnsure().ncs.splice(i,1); render(); }
 function salvarHigPessoal(){
   const e=hpEnsure();
@@ -6542,12 +6587,14 @@ function renderHigPessoal(){
   if(ncs.length){ html+=ncs.map((n,i)=>`<div class="custom-entry" style="background:#fbebe9"><span class="ce-name">${_esc(n.colaborador)}</span><span class="ce-detail" style="color:#C0392B;max-width:60%;white-space:normal;text-align:right">${_esc(n.item)}${n.obs?(' — '+_esc(n.obs)):''}</span><button onclick="remNC(${i})">×</button></div>`).join(''); }
   // form de NC
   const d=e.ncDraft||{};
+  const dItems=d.items||{}; const nMarc=Object.keys(dItems).filter(k=>dItems[k]).length;
   html+=`<div style="border:1px dashed #C0392B;border-radius:10px;padding:10px;margin-top:8px">
     <div style="font-size:11px;font-weight:700;color:#C0392B;margin-bottom:6px">Adicionar não conformidade</div>
-    <div class="field" style="margin-bottom:6px"><label>Item</label><select onchange="setNcDraft('item',this.value)"><option value="">— o quê —</option>`+HIGPESSOAL_ITENS.map(it=>`<option value="${_esc(it)}"${d.item===it?' selected':''}>${_esc(it)}</option>`).join('')+`</select></div>
-    <div class="field" style="margin-bottom:6px"><label>Colaborador</label><select onchange="setNcDraft('colab',this.value)"><option value="">— quem —</option>`+cols.map(n=>`<option value="${_esc(n)}"${d.colab===n?' selected':''}>${_esc(n)}</option>`).join('')+`</select></div>
-    <div class="field" style="margin-bottom:6px"><label>Ação / observação</label><input type="text" placeholder="Ex: tirou o adorno antes de entrar" value="${_esc(d.obs||'')}" oninput="setNcDraft('obs',this.value)"></div>
-    <button class="btn btn-sm btn-full" style="border-color:#C0392B;color:#C0392B" onclick="addNC()"><i class="fas fa-plus"></i> Adicionar exceção</button></div>`;
+    <div class="field" style="margin-bottom:8px"><label>Colaborador</label><select onchange="setNcDraft('colab',this.value)"><option value="">— quem —</option>`+cols.map(n=>`<option value="${_esc(n)}"${d.colab===n?' selected':''}>${_esc(n)}</option>`).join('')+`</select></div>
+    <div style="font-size:12px;font-weight:600;margin-bottom:4px">O que está errado (pode marcar vários)</div>
+    <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:8px">`+HIGPESSOAL_NC.map(it=>{ const on=!!dItems[it]; return `<button class="btn btn-sm" style="justify-content:flex-start;text-align:left;${on?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="toggleNcItem('${it.replace(/'/g,"\\'")}')"><i class="fas ${on?'fa-square-check':'fa-square'}" style="margin-right:6px"></i>${_esc(it)}</button>`; }).join('')+`</div>
+    <div class="field" style="margin-bottom:6px"><label>Ação / observação (opcional)</label><input type="text" placeholder="Ex: corrigiu antes de entrar" value="${_esc(d.obs||'')}" oninput="setNcDraft('obs',this.value)"></div>
+    <button class="btn btn-sm btn-full" style="border-color:#C0392B;color:#C0392B;font-weight:700" onclick="addNC()"><i class="fas fa-plus"></i> Adicionar${nMarc?(' '+nMarc+' problema'+(nMarc>1?'s':'')):''}${d.colab?(' de '+_esc(d.colab)):''}</button></div>`;
   html+=`<button class="btn btn-primary btn-full" style="margin-top:12px;background:#8e44ad;border-color:#8e44ad" onclick="salvarHigPessoal()"><i class="fas fa-save"></i> ${ncs.length?('Registrar ('+ncs.length+' não conformidade'+(ncs.length>1?'s':'')+')'):'Registrar — tudo conforme'}</button></div>`;
   const regs=[...(state.db.higienePessoal||[])].reverse().slice(0,10);
   html+=`<div style="font-weight:700;margin:14px 4px 8px">Últimos registros</div>`;
