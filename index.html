@@ -5541,6 +5541,7 @@ function renderFlaviaMenu(){
   html+=_menuCard('planos','fa-clipboard-list','Planos de ação (5W2H)','Não conformidades','Tratativas','auto','#8e44ad',null);
   html+=_menuCard('auditoria','fa-list-check','Trilha de auditoria','Quem fez o quê, quando','Só leitura','auto','#455a64',null);
   html+=`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:8px;cursor:pointer;padding:12px 13px" onclick="baixarBackup()"><div style="width:44px;height:44px;border-radius:12px;background:#455a64;display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto;font-size:17px"><i class="fas fa-download"></i></div><div style="flex:1"><div style="font-weight:700;font-size:14px">Baixar backup dos dados</div><div style="font-size:10px;color:var(--text-3);margin-top:2px">Cópia .json datada p/ retenção</div></div><i class="fas fa-chevron-right" style="color:var(--text-3)"></i></button>`;
+  html+=`<label class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1.5px solid #2e7d32;background:#eef7ee;margin-bottom:8px;cursor:pointer;padding:12px 13px"><div style="width:44px;height:44px;border-radius:12px;background:#2e7d32;display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto;font-size:17px"><i class="fas fa-upload"></i></div><div style="flex:1"><div style="font-weight:700;font-size:14px;color:#1b5e20">Importar / restaurar backup</div><div style="font-size:10px;color:#2e7d32;margin-top:2px">Carrega um .json e reenvia pra central</div></div><input type="file" accept="application/json,.json" style="display:none" onchange="importarBackup(this)"></label>`;
   document.getElementById('content').innerHTML=html;
 }
 
@@ -5925,6 +5926,21 @@ function baixarBackup(){
     a.download='petnaturau-backup-'+d+'.json'; document.body.appendChild(a); a.click(); a.remove();
     logAudit('baixou backup', a.download); saveData(); toast('✅ Backup baixado');
   }catch(e){ toast('⚠️ Erro no backup: '+(e.message||e)); }
+}
+function importarBackup(input){
+  const f=input.files&&input.files[0]; if(!f) return;
+  const rd=new FileReader();
+  rd.onload=function(ev){
+    let db; try{ db=JSON.parse(ev.target.result); }catch(e){ toast('⚠️ Arquivo inválido — não parece um backup .json'); return; }
+    if(!db||typeof db!=='object'){ toast('⚠️ Backup vazio ou inválido'); return; }
+    const cont=['history','recebimentos','petiscosHistory','agua','aguaReg','conduta','pragas','iscas','manutencao','calibracoes','treinamentos','residuos','carnesCozidas','inspecaoPreOp','higienePessoal'].map(k=>Array.isArray(db[k])?db[k].length:0).reduce((a,b)=>a+b,0);
+    if(!confirm('Importar este backup?\n\nEle traz cerca de '+cont+' registros. Vai substituir os dados deste aparelho por este arquivo e enviar para a central (a central junta, não apaga).')) return;
+    state.db=db;
+    try{ localStorage.setItem('petnaturau-db', JSON.stringify(state.db)); }catch(e){}
+    logAudit('importou backup', (f.name||'backup')+' (~'+cont+' registros)');
+    saveData(); toast('✅ Backup importado — enviando para a central…'); render();
+  };
+  rd.readAsText(f);
 }
 function moduloAssinado(key){ return !!((state.db.assinaturas||{})['rt_'+key]); }
 function cancelRTentry(key,id){
