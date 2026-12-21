@@ -3424,6 +3424,12 @@ function mpSugestoes(){
   return out.sort((a,b)=>a.localeCompare(b,'pt'));
 }
 function setRecebEdit(f,val){ if(!state.recebEdit) state.recebEdit={}; state.recebEdit[f]=val; }
+// memória de fornecedores (lembra nome + CIF p/ não redigitar)
+function _fornMem(){ if(!state.db.config) state.db.config={}; if(!state.db.config.fornMem) state.db.config.fornMem={}; return state.db.config.fornMem; }
+function _fornMemGet(nome){ const k=(nome||'').trim().toLowerCase(); return k?(_fornMem()[k]||null):null; }
+function _fornMemNames(){ const set={}; (state.db.fornecedores||[]).forEach(f=>{ if(f.nome) set[f.nome]=1; }); Object.values(_fornMem()).forEach(m=>{ if(m&&m.nome) set[m.nome]=1; }); return Object.keys(set).sort((a,b)=>a.localeCompare(b,'pt')); }
+function _fornMemSave(nome,cif,cifNA){ nome=(nome||'').trim(); if(!nome) return; const m=_fornMem(); const k=nome.toLowerCase(); const prev=m[k]||{}; m[k]={nome, cif:((cif||prev.cif||'')+'').trim(), cifNA:(cifNA!==undefined?!!cifNA:!!prev.cifNA)}; }
+function recebFornChange(val){ if(!state.recebEdit) state.recebEdit={}; const m=_fornMemGet(val); if(m){ if(!state.recebEdit.cif) state.recebEdit.cif=m.cif||''; if(state.recebEdit.cifNA===undefined&&m.cifNA) state.recebEdit.cifNA=true; render(); } }
 function recebFoto(input, idx){
   const f=input.files&&input.files[0]; if(!f) return;
   const rd=new FileReader();
@@ -3486,8 +3492,7 @@ const RECEB_TIPOS=[
   {k:'seco',lbl:'Secos / grãos',ic:'fa-wheat-awn',faixa:'ambiente'},
   {k:'suplemento',lbl:'Suplemento / premix',ic:'fa-flask',faixa:'ambiente'},
   {k:'acabado',lbl:'Produto acabado (fracionar)',ic:'fa-box-open',faixa:'ambiente'},
-  {k:'embalagem',lbl:'Embalagem',ic:'fa-box',faixa:'ambiente'},
-  {k:'limpeza',lbl:'Produto de limpeza',ic:'fa-spray-can',faixa:'ambiente'}
+  {k:'embalagem',lbl:'Embalagem',ic:'fa-box',faixa:'ambiente'}
 ];
 // fornecedores que entregam produto acabado p/ fracionar (temperatura ambiente)
 const FORN_FRACIONAM=['nutrally','alecrim'];
@@ -3646,9 +3651,10 @@ function saveReceb(){
     tipoMP:(e.tipoMP||'').trim(), peso:(e.peso||'').toString().trim(), temp:(e.temp||'').toString().trim(),
     tempDecisao:t2?t2.d:'', tempMsg:t2?t2.msg:'',
     motivo:(e.motivo||'').trim(), acao:(e.acao||'').trim(), acaoCumprida:e.acaoCumprida||'',
-    sif:(e.sif||'').trim(), rastreabilidade:(e.rastreabilidade||'').trim(),
+    sif:(e.sif||'').trim(), cif:(e.cifNA?'Não se aplica':(e.cif||'').trim()), cifNA:!!e.cifNA, rastreabilidade:(e.rastreabilidade||'').trim(),
     condGeral:e.condGeral||'', quantidade:(e.quantidade||'').toString().trim(),
     obs:(e.obs||'').trim(), volumes:(e.volumes||'').toString().trim(), fotos:(e.fotos||[]).filter(Boolean), responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR') });
+  _fornMemSave(e.fornecedor, e.cif, e.cifNA);
   logAudit('recebimento', produto+' — '+_decLbl[decisao]); saveData(); toast('✅ Recebimento salvo: '+produto+' ('+_decLbl[decisao]+')');
   state.recebEdit=null; render();
 }
@@ -3661,6 +3667,10 @@ function _recebTapRow(grupo,id,q,withNA){
 // ════════ RECEBIMENTO POR NOTA FISCAL (vários itens, 1 cabeçalho) ════════
 function nfEnsure(){ if(!state.recebNF) state.recebNF={data:state.today.date, veicCheck:{}, docCheck:{}, itens:[], tipoPadrao:''}; if(!state.recebNF.itens) state.recebNF.itens=[]; if(!state.recebNF.veicCheck) state.recebNF.veicCheck={}; if(!state.recebNF.docCheck) state.recebNF.docCheck={}; return state.recebNF; }
 function setNF(k,v){ nfEnsure()[k]=v; if(k==='fornecedor'||k==='tipoPadrao') render(); }
+function nfFornChange(val){ const n=nfEnsure(); const m=_fornMemGet(val); if(m){ if(!n.cif) n.cif=m.cif||''; if(n.cifNA===undefined&&m.cifNA) n.cifNA=true; } render(); }
+function novoRecebNF(tipoPadrao){ state.recebNF={data:state.today.date, veicCheck:{}, docCheck:{}, itens:[], tipoPadrao:tipoPadrao||''};
+  if(tipoPadrao==='hortifruti'){ state.recebNF.fornecedor='Ceasa'; state.recebNF.itens=[{tipoProduto:'hortifruti',produto:'',prodCheck:{}},{tipoProduto:'hortifruti',produto:'',prodCheck:{}}]; }
+  navigate('recebnf'); }
 function setNFcheck(grupo,id,val){ const n=nfEnsure(); const g=grupo+'Check'; if(!n[g]) n[g]={}; n[g][id]=(n[g][id]===val?'':val); render(); }
 function nfFoto(input){ const f=input.files&&input.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=ev=>{ nfEnsure().nfAnexo=ev.target.result; render(); }; rd.readAsDataURL(f); }
 function nfSetTipoPadrao(t){ const n=nfEnsure(); n.tipoPadrao=t; (n.itens||[]).forEach(it=>{ if(!it.tipoProduto) it.tipoProduto=t; }); render(); }
@@ -3682,7 +3692,7 @@ function salvarRecebNF(){
   itens.forEach(it=>{ const sug=_nfItemSug(n,it); const decisao=it.decisao||sug.d; const t2=_tabela2(it.tipoProduto,it.temp);
     state.db.recebimentos.push({ id:'rc'+Date.now()+Math.random().toString(36).slice(2,6),
       tipo:'mp', tipoProduto:it.tipoProduto||'', produto:(it.produto||'').trim(), marca:(it.marca||'').trim(), fornecedor:(n.fornecedor||'').trim(), lote:(it.lote||'').trim(),
-      nf:(n.nf||'').trim(), data:n.data||state.today.date, validade:it.validade||'',
+      nf:(n.nf||'').trim(), cif:(n.cifNA?'Não se aplica':(n.cif||'').trim()), cifNA:!!n.cifNA, data:n.data||state.today.date, validade:it.validade||'',
       decisao, veicCheck:n.veicCheck||{}, docCheck:n.docCheck||{}, prodCheck:it.prodCheck||{},
       peso:(it.peso||'').toString().trim(), temp:(it.temp||'').toString().trim(),
       tempDecisao:t2?t2.d:'', tempMsg:t2?t2.msg:'',
@@ -3690,6 +3700,7 @@ function salvarRecebNF(){
       volumes:(it.volumes||'').toString().trim(), fotos:nfFotos.slice(), responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR'), origemNF:true });
     count++;
   });
+  _fornMemSave(n.fornecedor, n.cif, n.cifNA);
   logAudit('recebimento por NF', (n.fornecedor||'')+' — '+count+' item(ns) · NF '+(n.nf||'—'));
   saveData(); toast('✅ '+count+' produto(s) salvos na NF '+(n.nf||'')); state.recebNF=null; navigate('recebimento');
 }
@@ -3698,15 +3709,18 @@ function renderRecebNF(){
   let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="state.recebNF=null;navigate('recebimento')"><i class="fas fa-arrow-left"></i> Recebimento</button>`;
   html+=_regHeader('Recebimento por nota fiscal','RE001/POP1','Vários itens, 1 NF','#1F6F8B',null);
   html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Preencha o cabeçalho <b>uma vez</b> (fornecedor, NF, veículo, documento) e adicione quantos produtos vierem na mesma nota. Cada produto vira um registro próprio.</div>`;
-  const forns=(state.db.fornecedores||[]).map(f=>f.nome).filter(Boolean);
+  const forns=_fornMemNames();
   // cabeçalho
   html+=`<div class="card"><div style="font-weight:700;margin-bottom:8px">Cabeçalho da nota</div>
-    <div class="field"><label>Fornecedor</label><input type="text" list="nf-forn" placeholder="Ex: Alecrim Pet" value="${_esc(n.fornecedor||'')}" oninput="setNF('fornecedor',this.value)"><datalist id="nf-forn">${forns.map(f=>`<option value="${_esc(f)}">`).join('')}</datalist></div>`;
+    <div class="field"><label>Fornecedor</label><input type="text" list="nf-forn" placeholder="Ex: Alecrim Pet" value="${_esc(n.fornecedor||'')}" oninput="setNF('fornecedor',this.value)" onchange="nfFornChange(this.value)"><datalist id="nf-forn">${forns.map(f=>`<option value="${_esc(f)}">`).join('')}</datalist></div>`;
   if(FORN_FRACIONAM.some(f=>(n.fornecedor||'').toLowerCase().includes(f)) && n.tipoPadrao!=='acabado'){
     html+=`<div style="background:#fff4e6;border:1px solid #D9922B;border-radius:9px;padding:8px 10px;margin-bottom:8px;font-size:12px;color:#8a5a12"><i class="fas fa-box-open"></i> Produto acabado p/ fracionar (ambiente). <button class="btn btn-sm" style="margin-top:5px;border-color:#D9922B;color:#8a5a12" onclick="nfSetTipoPadrao('acabado')">Usar tipo “Produto acabado”</button></div>`;
   }
   html+=`<div class="row2"><div class="field" style="margin-bottom:0"><label>Nota fiscal (NF)</label><input type="text" placeholder="Nº da NF" value="${_esc(n.nf||'')}" oninput="setNF('nf',this.value)"></div>
     <div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${n.data||state.today.date}" oninput="setNF('data',this.value)"></div></div>
+    <div class="field" style="margin-top:8px"><label>CIF</label><div style="display:flex;gap:8px;align-items:center">
+      <input type="text" placeholder="Nº do CIF" value="${_esc(n.cif||'')}" oninput="setNF('cif',this.value)" ${n.cifNA?'disabled':''} style="flex:1">
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap"><input type="checkbox" ${n.cifNA?'checked':''} onchange="setNF('cifNA',this.checked);render()"> Não se aplica</label></div></div>
     <div class="field" style="margin-top:8px"><label>Anexar nota fiscal (foto/PDF)</label><input type="file" accept="image/*,application/pdf" onchange="nfFoto(this)">${n.nfAnexo?`<div style="font-size:11px;color:#2e7d32;margin-top:4px"><i class="fas fa-paperclip"></i> NF anexada</div>`:''}</div></div>`;
   // veículo + documento (compartilhados)
   html+=`<div class="card"><div style="font-weight:700;margin-bottom:2px">Veículo (6.4.2) — vale p/ a nota toda</div>`;
@@ -3770,9 +3784,10 @@ function renderRecebimento(){
   const sel=(k,val)=>v(k)===val?' selected':'';
   const dopts=(tipo==='emb'?INV_EMBALAGENS.concat(INV_ETIQUETAS):mpSugestoes()).map(n=>`<option value="${n.replace(/"/g,'&quot;')}">`).join('');
   let html=`<div class="card-title" style="margin-bottom:12px;font-size:17px;font-family:'Coolvetica','DM Sans',sans-serif">Recebimento (RE001/POP1 Rev04)</div>`;
-  html+=`<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+  html+=`<div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
     <button class="btn btn-sm" style="flex:1 1 46%;min-width:150px;background:#eef4f6;color:#1F6F8B;border-color:#bcd;font-weight:700" onclick="navigate('recebnf')"><i class="fas fa-file-invoice"></i> Nota fiscal (vários itens)</button>
     <button class="btn btn-sm" style="flex:1 1 46%;min-width:150px;background:#f3eef7;color:#8e44ad;border-color:#d9c6e6;font-weight:700" onclick="navigate('recebanexo')"><i class="fas fa-paperclip"></i> Anexar NF a recebimento</button></div>`;
+  html+=`<button class="btn btn-sm btn-full" style="margin-bottom:12px;background:#eef7ee;color:#2e7d32;border-color:#b7dcb7;font-weight:700" onclick="novoRecebNF('hortifruti')"><i class="fas fa-carrot"></i> Hortifrúti / Ceasa (vários legumes, 1 lançamento)</button>`;
   html+=`<div style="font-size:11px;color:var(--text-3);margin:-4px 2px 10px"><i class="fas fa-circle-info"></i> Abaixo: recebimento de <b>1 item</b> (foto da caixa / IA). Pra vários produtos na mesma nota, use "Nota fiscal (vários itens)".</div>`;
   html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#fdf0e3;color:#b05600;border-color:#f0cfa0;font-weight:700" onclick="navigate('invgui')"><i class="fas fa-boxes-stacked"></i> Inventário da semana (o que tem em estoque)</button>`;
   html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#eef4f6;color:#1F6F8B;border-color:#bcd;font-weight:700" onclick="navigate('cadastros')"><i class="fas fa-folder-open"></i> Fornecedores e cadastros</button>`;
@@ -3802,9 +3817,14 @@ function renderRecebimento(){
       <datalist id="rb-mplist">${dopts}</datalist>
     </div>
     <div class="row2">
-      <div class="field" style="margin-bottom:0"><label>Fornecedor</label><input type="text" placeholder="Ex: Friboi" value="${v('fornecedor')}" oninput="setRecebEdit('fornecedor',this.value)"></div>
+      <div class="field" style="margin-bottom:0"><label>Fornecedor</label><input type="text" list="rb-fornlist" placeholder="Ex: Friboi" value="${v('fornecedor')}" oninput="setRecebEdit('fornecedor',this.value)" onchange="recebFornChange(this.value)"><datalist id="rb-fornlist">${_fornMemNames().map(f=>`<option value="${_esc(f)}">`).join('')}</datalist></div>
       <div class="field" style="margin-bottom:0"><label>Nota fiscal (NF)</label><input type="text" placeholder="Nº da NF" value="${v('nf')}" oninput="setRecebEdit('nf',this.value)"></div>
     </div>
+    <div class="field" style="margin-top:8px"><label>CIF</label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input type="text" placeholder="Nº do CIF" value="${v('cif')}" oninput="setRecebEdit('cif',this.value)" ${e.cifNA?'disabled':''} style="flex:1">
+        <label style="display:flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap"><input type="checkbox" ${e.cifNA?'checked':''} onchange="setRecebEdit('cifNA',this.checked);render()"> Não se aplica</label>
+      </div></div>
     <div class="row2" style="margin-top:8px">
       <div class="field" style="margin-bottom:0"><label>Data do recebimento</label><input type="date" value="${v('data')||state.today.date}" oninput="setRecebEdit('data',this.value)"></div>
       <div class="field" style="margin-bottom:0"><label>Lote do fornecedor</label><input type="text" placeholder="Hortifrúti: use data+NF" value="${v('lote')}" oninput="setRecebEdit('lote',this.value)"></div>
@@ -3848,7 +3868,7 @@ function renderRecebimento(){
     if(faixa!=='ambiente'){ html+=`<div class="row2" style="margin-top:8px"><div class="field" style="margin-bottom:0"><label>Validade</label><input type="date" value="${v('validade')}" oninput="setRecebEdit('validade',this.value)"></div><div class="field" style="margin-bottom:0"><label>SIF / Registro MAPA</label><input type="text" placeholder="Origem animal" value="${v('sif')}" oninput="setRecebEdit('sif',this.value)"></div></div>`; }
   } else {
     html+=`<div class="field" style="margin-top:10px"><label>Tipo</label>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">`+[['embalagem','Embalagem'],['limpeza','Produto de limpeza']].map(t=>`<button class="btn btn-sm" style="flex:1;${tipoProduto===t[0]?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setRecebProduto('${t[0]}')">${t[1]}</button>`).join('')+`</div></div>`;
+      <div style="display:flex;gap:6px;flex-wrap:wrap">`+[['embalagem','Embalagem']].map(t=>`<button class="btn btn-sm" style="flex:1;${tipoProduto===t[0]?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setRecebProduto('${t[0]}')">${t[1]}</button>`).join('')+`</div></div>`;
     html+=`<div style="font-size:11px;font-weight:800;color:var(--text-2);margin:14px 0 2px;text-transform:uppercase;letter-spacing:.4px">Documento e rótulo</div>`;
     RECEB_DOC.filter(c=>c.id!=='sif').forEach(c=>{ html+=_recebTapRow('doc',c.id,c.q,c.na); });
     if(tipoProduto){ html+=`<div style="font-size:11px;font-weight:800;color:var(--text-2);margin:14px 0 2px;text-transform:uppercase;letter-spacing:.4px">Produto</div>`; (RECEB_CHECKS[tipoProduto]||[]).forEach(c=>{ html+=_recebTapRow('prod',c.id,c.q,false); }); }
@@ -4551,14 +4571,15 @@ function verAguaReg(id){ const r=(state.db.aguaReg||[]).find(x=>x.id===id); if(!
       : `<div style="margin-top:12px"><div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-2);margin-bottom:5px">Conta anexada</div><a href="${r.anexo}" target="_blank"><img src="${r.anexo}" style="max-width:100%;border:1px solid var(--border);border-radius:8px;display:block"></a><div style="font-size:10px;color:var(--text-3);margin-top:3px">Toque na imagem para abrir em tamanho grande.</div></div>`;
   } else { anexo=`<div style="font-size:11px;color:var(--text-3);margin-top:12px">Nenhum anexo foi guardado neste registro.</div>`; }
   const verif=_verifRegBlock('aguaReg', r.id);
-  openModal(`<div class="modal-title">Conta registrada — ${r.data?fmtD(r.data):fmtD(r.agendada)} <button class="btn btn-sm" onclick="closeModal()">✕</button></div><table style="width:100%;border-collapse:collapse;font-size:13px">${rows}</table>${verif}${anexo}`);
+  const editBtn=`<button class="btn btn-sm" style="border-color:#1F6F8B;color:#1F6F8B" onclick="editReg('aguaReg','${r.id}')"><i class="fas fa-pen"></i> Editar</button>`;
+  openModal(`<div class="modal-title">Conta registrada — ${r.data?fmtD(r.data):fmtD(r.agendada)} <span style="display:flex;gap:6px">${editBtn}<button class="btn btn-sm" onclick="closeModal()">✕</button></span></div><table style="width:100%;border-collapse:collapse;font-size:13px">${rows}</table>${_trilhaEdicaoHTML(r)}${verif}${anexo}`);
 }
 /* ============================================================
    AUDITABILIDADE — detalhe completo de qualquer registro + central
    ============================================================ */
 const _REGLBL={
   periodo:'Período',data:'Data',agendada:'Agendada para',obs:'Observações',
-  produto:'Produto',tipoProduto:'Tipo de produto',marca:'Marca',fornecedor:'Fornecedor',lote:'Lote',nf:'Nota fiscal',validade:'Validade',saldo:'Saldo',decisao:'Decisão',tipoMP:'Tipo',peso:'Peso',temp:'Temperatura (°C)',tempDecisao:'Decisão (Tabela 2)',tempMsg:'Faixa de temperatura',motivo:'Não conformidade',acao:'Ação corretiva',acaoCumprida:'Ação cumprida',sif:'SIF / registro',rastreabilidade:'Rastreabilidade',condGeral:'Condição geral',quantidade:'Quantidade',volumes:'Volumes',
+  produto:'Produto',tipoProduto:'Tipo de produto',marca:'Marca',fornecedor:'Fornecedor',lote:'Lote',nf:'Nota fiscal',validade:'Validade',saldo:'Saldo',decisao:'Decisão',tipoMP:'Tipo',peso:'Peso',temp:'Temperatura (°C)',tempDecisao:'Decisão (Tabela 2)',tempMsg:'Faixa de temperatura',motivo:'Não conformidade',acao:'Ação corretiva',acaoCumprida:'Ação cumprida',sif:'SIF / registro',cif:'CIF',rastreabilidade:'Rastreabilidade',condGeral:'Condição geral',quantidade:'Quantidade',volumes:'Volumes',
   equipamento:'Equipamento',tipo:'Tipo',oQueFoiFeito:'O que foi feito',proxRevisao:'Próxima revisão',liberacao:'Liberado (funcionando)',
   local:'Local',tipoPraga:'Tipo de praga',estado:'Estado',recorrente:'Recorrente',ralos:'Ralos protegidos',origem:'Origem / atrativo',prevencao:'Prevenção / correção',
   numIsca:'Nº da isca',qtdVeneno:'Qtd. de veneno',presenca:'Praga na isca',
@@ -4593,6 +4614,39 @@ function _verifRegBlock(store,id){
   }
   h+=`</div>`; return h;
 }
+// ===== Edição de registro com trilha (quem criou/quando, quem editou/quando) =====
+function _reabrirReg(store,id){ if(store==='aguaReg') verAguaReg(id); else verReg(store,id); }
+function editReg(store,id){ const r=(state.db[store]||[]).find(x=>x.id===id); if(!r){ toast('Registro não encontrado'); return; }
+  const draft={}; Object.keys(r).forEach(k=>{ const v=r[k]; if(typeof v==='string'||typeof v==='number') draft[k]=v; });
+  state.verRegEditing={store,id,draft}; openRegEditModal(); }
+function setRegEditDraft(k,v){ if(state.verRegEditing) state.verRegEditing.draft[k]=v; }
+function cancelRegEdit(){ const e=state.verRegEditing; state.verRegEditing=null; if(e) _reabrirReg(e.store,e.id); }
+function saveRegEdit(){ const e=state.verRegEditing; if(!e) return; const r=(state.db[e.store]||[]).find(x=>x.id===e.id); if(!r){ state.verRegEditing=null; return; }
+  const changed=[]; Object.keys(e.draft).forEach(k=>{ const nv=e.draft[k]; const ov=(r[k]==null?'':r[k]); if((''+ov)!==(''+(nv==null?'':nv))){ changed.push(_REGLBL[k]||k); r[k]=nv; } });
+  if(!changed.length){ toast('Nada mudou'); state.verRegEditing=null; _reabrirReg(e.store,e.id); return; }
+  if(!r._edicoes) r._edicoes=[]; r._edicoes.push({quem:getResp()||'—', quando:new Date().toLocaleString('pt-BR'), campos:changed.slice(0,10)});
+  logAudit('editou registro ('+e.store+')', changed.join(', ').slice(0,130));
+  state.verRegEditing=null; saveData(); toast('✅ Registro editado'); _reabrirReg(e.store,e.id); }
+function openRegEditModal(){ const e=state.verRegEditing; if(!e) return; const r=(state.db[e.store]||[]).find(x=>x.id===e.id); if(!r) return; const d=e.draft;
+  const dateKeys={data:1,validade:1,ultima:1,proxima:1,proxRevisao:1,agendada:1};
+  const skip={id:1,responsavel:1,savedAt:1,criadoPor:1,criadoEm:1,tempDecisao:1,tempMsg:1,origemNF:1,cifNA:1,status:1,conforme:1,tipo:1};
+  let fields='';
+  Object.keys(d).forEach(k=>{ if(skip[k]) return; const lbl=_REGLBL[k]||k; let inp;
+    if(dateKeys[k]) inp=`<input type="date" value="${_esc(d[k]||'')}" onchange="setRegEditDraft('${k}',this.value)">`;
+    else if(k==='decisao') inp=`<select onchange="setRegEditDraft('${k}',this.value)">`+['','aceito','aceito_acao','recusado'].map(o=>`<option value="${o}"${d[k]===o?' selected':''}>${o?_decLbl[o]:'—'}</option>`).join('')+`</select>`;
+    else inp=`<input type="text" value="${_esc(d[k]||'')}" oninput="setRegEditDraft('${k}',this.value)">`;
+    fields+=`<div class="field" style="margin-bottom:8px"><label>${lbl}</label>${inp}</div>`; });
+  if(!fields) fields=`<div style="font-size:12px;color:var(--text-3)">Este registro não tem campos simples p/ editar aqui.</div>`;
+  openModal(`<div class="modal-title">Editar registro <button class="btn btn-sm" onclick="cancelRegEdit()">✕</button></div>
+    <div style="font-size:11px;color:#8a5a12;background:#fbf3e3;border:1px solid #ecd9ad;border-radius:8px;padding:8px 10px;margin-bottom:10px"><i class="fas fa-circle-info"></i> Ao salvar, fica registrado que <b>${_esc(getResp()||'você')}</b> editou — o histórico (quem criou e quem editou, com data) fica guardado no registro.</div>
+    ${fields}
+    <button class="btn btn-primary btn-full" style="margin-top:6px" onclick="saveRegEdit()"><i class="fas fa-save"></i> Salvar edição</button>
+    <button class="btn btn-full" style="margin-top:8px" onclick="cancelRegEdit()">Cancelar</button>`);
+}
+function _trilhaEdicaoHTML(r){ const ed=r._edicoes||[]; if(!ed.length) return '';
+  const last=ed[ed.length-1];
+  return `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);font-size:11px;color:var(--text-2)"><i class="fas fa-pen"></i> Editado ${ed.length}×. Última: <b>${_esc(last.quem)}</b> em ${_esc(last.quando)}${last.campos&&last.campos.length?(' ('+_esc(last.campos.join(', '))+')'):''}</div>`;
+}
 function verReg(store,id){
   const arr=state.db[store]||[]; const r=arr.find(x=>x.id===id); if(!r){ toast('Registro não encontrado'); return; }
   const titulos={recebimentos:'Recebimento',manutencao:'Manutenção',pragas:'Praga constatada',iscas:'Isca',treinamentos:'Treinamento',calibracoes:'Calibração',residuos:'Coleta de resíduo',carnesCozidas:'Cozimento',inspecaoPreOp:'Higienização fim do dia',conduta:'Conduta do colaborador',higienePessoal:'Higiene / conduta do dia',produtosLimpeza:'Produto de limpeza',prestadores:'Prestador',fornecedores:'Fornecedor',agua:'Água — cloro/pH'};
@@ -4600,8 +4654,9 @@ function verReg(store,id){
   let head=`<div style="background:#f4f8ef;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12px">
     <div><b>Registrado por:</b> ${_esc(r.responsavel||r.criadoPor||'—')}</div>
     <div><b>Data do registro:</b> ${dt?fmtD(dt):'—'}</div>
-    <div><b>Salvo em (horário):</b> ${_esc(r.savedAt||r.criadoEm||'—')}</div></div>`;
-  const skip={id:1,responsavel:1,savedAt:1,criadoPor:1,criadoEm:1,data:1,tipo:1,itens:1,itensObs:1,naoConformidades:1,presentes:1,conforme:1,temps:1,tempCoz:1,lotesCruaInfo:1,lotesCruaIds:1,fotos:1,anexos:1,veicCheck:1,docCheck:1,prodCheck:1,servicos:1};
+    <div><b>Salvo em (horário):</b> ${_esc(r.savedAt||r.criadoEm||'—')}</div>${_trilhaEdicaoHTML(r)}</div>`;
+  const editBtn=`<button class="btn btn-sm" style="border-color:#1F6F8B;color:#1F6F8B" onclick="editReg('${store}','${id}')"><i class="fas fa-pen"></i> Editar</button>`;
+  const skip={id:1,responsavel:1,savedAt:1,criadoPor:1,criadoEm:1,data:1,tipo:1,_edicoes:1,itens:1,itensObs:1,naoConformidades:1,presentes:1,conforme:1,temps:1,tempCoz:1,lotesCruaInfo:1,lotesCruaIds:1,fotos:1,anexos:1,veicCheck:1,docCheck:1,prodCheck:1,servicos:1};
   _REG_ANEXO_KEYS.forEach(k=>skip[k]=1);
   let rows='';
   Object.keys(r).forEach(k=>{ if(skip[k]) return; let v=r[k]; if(v==null||v==='') return; if(typeof v==='object') return;
@@ -4619,7 +4674,7 @@ function verReg(store,id){
   (r.fotos||[]).forEach(f=>{ anexos+=_anexoHTML(f,'Foto'); });
   (r.anexos||[]).forEach(a=>{ if(a&&a.d) anexos+=_anexoHTML(a.d, a.n||'Anexo'); });
   body+= anexos?`<div style="font-weight:700;margin:12px 0 5px">Documentos / fotos</div><div>${anexos}</div>`:`<div style="font-size:11px;color:var(--text-3);margin-top:10px">Sem documento ou foto anexada neste registro.</div>`;
-  openModal(`<div class="modal-title">${titulos[store]||'Registro'}${dt?(' — '+fmtD(dt)):''} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>${head}${_verifRegBlock(store,id)}${body}`);
+  openModal(`<div class="modal-title">${titulos[store]||'Registro'}${dt?(' — '+fmtD(dt)):''} <span style="display:flex;gap:6px">${editBtn}<button class="btn btn-sm" onclick="closeModal()">✕</button></span></div>${head}${_verifRegBlock(store,id)}${body}`);
 }
 const AUDIT_STORES=[
   {store:'recebimentos',tipo:'Recebimento',ic:'fa-truck-ramp-box',cor:'#2e7d32',resumo:r=>`${r.produto||''} · ${({aceito:'Aceito',aceito_acao:'Aceito c/ação',recusado:'Recusado'})[r.decisao]||''}`},
