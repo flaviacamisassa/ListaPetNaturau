@@ -3666,7 +3666,7 @@ function _recebTapRow(grupo,id,q,withNA){
 }
 // ════════ RECEBIMENTO POR NOTA FISCAL (vários itens, 1 cabeçalho) ════════
 function nfEnsure(){ if(!state.recebNF) state.recebNF={data:state.today.date, veicCheck:{}, docCheck:{}, itens:[], tipoPadrao:''}; if(!state.recebNF.itens) state.recebNF.itens=[]; if(!state.recebNF.veicCheck) state.recebNF.veicCheck={}; if(!state.recebNF.docCheck) state.recebNF.docCheck={}; return state.recebNF; }
-function setNF(k,v){ nfEnsure()[k]=v; if(k==='fornecedor'||k==='tipoPadrao') render(); }
+function setNF(k,v){ nfEnsure()[k]=v; if(k==='tipoPadrao') render(); }
 function nfFornChange(val){ const n=nfEnsure(); const m=_fornMemGet(val); if(m){ if(!n.cif) n.cif=m.cif||''; if(n.cifNA===undefined&&m.cifNA) n.cifNA=true; } render(); }
 function novoRecebNF(tipoPadrao){ state.recebNF={data:state.today.date, veicCheck:{}, docCheck:{}, itens:[], tipoPadrao:tipoPadrao||''};
   if(tipoPadrao==='hortifruti'){ state.recebNF.fornecedor='Ceasa'; state.recebNF.itens=[{tipoProduto:'hortifruti',produto:'',prodCheck:{}},{tipoProduto:'hortifruti',produto:'',prodCheck:{}}]; }
