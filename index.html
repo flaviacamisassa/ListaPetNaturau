@@ -3671,6 +3671,28 @@ function nfFornChange(val){ const n=nfEnsure(); const m=_fornMemGet(val); if(m){
 function novoRecebNF(tipoPadrao){ state.recebNF={data:state.today.date, veicCheck:{}, docCheck:{}, itens:[], tipoPadrao:tipoPadrao||''};
   if(tipoPadrao==='hortifruti'){ state.recebNF.fornecedor='Ceasa'; state.recebNF.itens=[{tipoProduto:'hortifruti',produto:'',prodCheck:{}},{tipoProduto:'hortifruti',produto:'',prodCheck:{}}]; }
   navigate('recebnf'); }
+async function lerNotaFiscalIA(){
+  const url=getAICfg(); if(!url){ toast('⚠️ Configure a IA primeiro (Recebimento → Configurar IA)'); return; }
+  const n=nfEnsure(); if(!n.nfAnexo){ toast('⚠️ Anexe a nota fiscal primeiro'); return; }
+  state.aiLoading=true; render();
+  try{
+    const resp=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({modo:'nota_fiscal', tipo:'nota_fiscal', images:[n.nfAnexo]})});
+    const txt=await resp.text(); let data; try{data=JSON.parse(txt);}catch(e){ throw new Error('resposta inválida do servidor'); }
+    if(data.error) throw new Error(data.error);
+    const c=data.campos||data;
+    if(c.fornecedor && !n.fornecedor) n.fornecedor=(''+c.fornecedor).trim();
+    if(c.nf && !n.nf) n.nf=(''+c.nf).trim();
+    if(c.data && !n.data) n.data=(''+c.data).trim();
+    if(c.cif && !n.cif && !n.cifNA) n.cif=(''+c.cif).trim();
+    const itens=c.itens||c.produtos||[];
+    let add=0;
+    if(Array.isArray(itens)){ itens.forEach(it=>{ const nome=((it.produto||it.nome||'')+'').trim(); if(!nome) return;
+      n.itens.push({ tipoProduto:n.tipoPadrao||'', produto:nome, peso:((it.quantidade||it.peso||it.qtd||'')+'').trim(), lote:((it.lote||'')+'').trim(), validade:((it.validade||'')+'').trim(), prodCheck:{}, decisao:'' }); add++; }); }
+    const m=_fornMemGet(n.fornecedor); if(m&&!n.cif&&!n.cifNA){ n.cif=m.cif||''; if(m.cifNA) n.cifNA=true; }
+    state.aiLoading=false; render();
+    toast(add?('✅ IA leu a nota: '+add+' item(ns) — confira antes de salvar'):'IA leu a nota, mas não achou itens — confira a foto');
+  }catch(err){ state.aiLoading=false; render(); toast('⚠️ Erro na IA: '+(err.message||err)); }
+}
 function setNFcheck(grupo,id,val){ const n=nfEnsure(); const g=grupo+'Check'; if(!n[g]) n[g]={}; n[g][id]=(n[g][id]===val?'':val); render(); }
 function nfFoto(input){ const f=input.files&&input.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=ev=>{ nfEnsure().nfAnexo=ev.target.result; render(); }; rd.readAsDataURL(f); }
 function nfSetTipoPadrao(t){ const n=nfEnsure(); n.tipoPadrao=t; (n.itens||[]).forEach(it=>{ if(!it.tipoProduto) it.tipoProduto=t; }); render(); }
@@ -3721,7 +3743,10 @@ function renderRecebNF(){
     <div class="field" style="margin-top:8px"><label>CIF</label><div style="display:flex;gap:8px;align-items:center">
       <input type="text" placeholder="Nº do CIF" value="${_esc(n.cif||'')}" oninput="setNF('cif',this.value)" ${n.cifNA?'disabled':''} style="flex:1">
       <label style="display:flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap"><input type="checkbox" ${n.cifNA?'checked':''} onchange="setNF('cifNA',this.checked);render()"> Não se aplica</label></div></div>
-    <div class="field" style="margin-top:8px"><label>Anexar nota fiscal (foto/PDF)</label><input type="file" accept="image/*,application/pdf" onchange="nfFoto(this)">${n.nfAnexo?`<div style="font-size:11px;color:#2e7d32;margin-top:4px"><i class="fas fa-paperclip"></i> NF anexada</div>`:''}</div></div>`;
+    <div class="field" style="margin-top:8px"><label>Anexar nota fiscal (foto/PDF)</label><input type="file" accept="image/*,application/pdf" onchange="nfFoto(this)">${n.nfAnexo?`<div style="font-size:11px;color:#2e7d32;margin-top:4px"><i class="fas fa-paperclip"></i> NF anexada</div>`:''}</div>`;
+  if(getAICfg()){ html+=`<button class="btn btn-full" style="margin-top:4px;background:#6a1b9a;color:#fff;border-color:#6a1b9a" onclick="lerNotaFiscalIA()" ${state.aiLoading?'disabled':''}>${state.aiLoading?'<i class="fas fa-spinner fa-spin"></i> Lendo a nota…':'<i class="fas fa-wand-magic-sparkles"></i> Ler nota fiscal com IA (preenche os itens)'}</button><div style="font-size:10px;color:var(--text-3);margin-top:4px"><i class="fas fa-circle-info"></i> A IA lê a foto/PDF da nota e já cria os produtos abaixo. Confira antes de salvar.</div>`; }
+  else { html+=`<div style="font-size:11px;color:var(--text-3);margin-top:4px"><i class="fas fa-circle-info"></i> Pra ler a nota automaticamente, configure a IA (Recebimento → Configurar IA). Enquanto isso, dá pra adicionar os itens à mão.</div>`; }
+  html+=`</div>`;
   // veículo + documento (compartilhados)
   html+=`<div class="card"><div style="font-weight:700;margin-bottom:2px">Veículo (6.4.2) — vale p/ a nota toda</div>`;
   RECEB_VEIC.forEach(c=>{ html+=_checkRowHTML(c.q,(n.veicCheck||{})[c.id]||'', `setNFcheck('veic','${c.id}',`, c.na); });
