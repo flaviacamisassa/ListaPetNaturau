@@ -708,6 +708,8 @@ function render() {
   if (state.page==='invgui') return renderInventarioGui();
   if (state.page==='proddia') return renderProducaoDia();
   if (state.page==='recebimento') return renderRecebimento();
+  if (state.page==='recebnf') return renderRecebNF();
+  if (state.page==='recebanexo') return renderRecebAnexarNF();
   if (state.page==='preop') return renderPreop();
   if (state.page==='higpessoal') return renderHigPessoal();
   if (state.page==='prodlimp') return renderProdLimp();
@@ -3656,6 +3658,110 @@ function _recebTapRow(grupo,id,q,withNA){
   return `<div style="margin-top:9px"><div style="font-size:12.5px;font-weight:600;margin-bottom:5px">${q}</div>
     <div style="display:flex;gap:6px">${btn('sim','Sim','#2e7d32')}${btn('nao','Não','#C0392B')}${withNA?btn('na','N/A','#8a95a1'):''}</div></div>`;
 }
+// ════════ RECEBIMENTO POR NOTA FISCAL (vários itens, 1 cabeçalho) ════════
+function nfEnsure(){ if(!state.recebNF) state.recebNF={data:state.today.date, veicCheck:{}, docCheck:{}, itens:[], tipoPadrao:''}; if(!state.recebNF.itens) state.recebNF.itens=[]; if(!state.recebNF.veicCheck) state.recebNF.veicCheck={}; if(!state.recebNF.docCheck) state.recebNF.docCheck={}; return state.recebNF; }
+function setNF(k,v){ nfEnsure()[k]=v; if(k==='fornecedor'||k==='tipoPadrao') render(); }
+function setNFcheck(grupo,id,val){ const n=nfEnsure(); const g=grupo+'Check'; if(!n[g]) n[g]={}; n[g][id]=(n[g][id]===val?'':val); render(); }
+function nfFoto(input){ const f=input.files&&input.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=ev=>{ nfEnsure().nfAnexo=ev.target.result; render(); }; rd.readAsDataURL(f); }
+function nfSetTipoPadrao(t){ const n=nfEnsure(); n.tipoPadrao=t; (n.itens||[]).forEach(it=>{ if(!it.tipoProduto) it.tipoProduto=t; }); render(); }
+function nfAddItem(){ const n=nfEnsure(); n.itens.push({tipoProduto:n.tipoPadrao||'', produto:'', prodCheck:{}, decisao:''}); render(); }
+function nfRemItem(i){ nfEnsure().itens.splice(i,1); render(); }
+function nfSetItem(i,k,v){ const n=nfEnsure(); if(!n.itens[i]) return; n.itens[i][k]=v; if(k==='tipoProduto'||k==='temp') render(); }
+function nfSetItemCheck(i,id,val){ const n=nfEnsure(); if(!n.itens[i]) return; if(!n.itens[i].prodCheck) n.itens[i].prodCheck={}; n.itens[i].prodCheck[id]=(n.itens[i].prodCheck[id]===val?'':val); render(); }
+function _nfItemSug(n,it){ return _recebSugestao({tipoProduto:it.tipoProduto, temp:it.temp, prodCheck:it.prodCheck, docCheck:n.docCheck, veicCheck:n.veicCheck}); }
+function _checkRowHTML(q, cur, cbPrefix, na){ const opts=[['sim','Sim','#2e7d32'],['nao','Não','#C0392B']]; if(na) opts.push(['na','N/A','#8a95a1']);
+  return `<div style="margin-top:7px"><div style="font-size:12px;font-weight:600;margin-bottom:4px">${q}</div><div style="display:flex;gap:5px">`+opts.map(o=>`<button class="btn btn-sm" style="flex:1;${cur===o[0]?('background:'+o[2]+';color:#fff;border-color:'+o[2]):''}" onclick="${cbPrefix}'${o[0]}')">${o[1]}</button>`).join('')+`</div></div>`; }
+function salvarRecebNF(){
+  const n=nfEnsure();
+  if(!(n.fornecedor||'').trim()){ toast('⚠️ Informe o fornecedor'); return; }
+  const itens=n.itens.filter(it=>(it.produto||'').trim() && it.tipoProduto);
+  if(!itens.length){ toast('⚠️ Adicione ao menos um produto (com nome e tipo)'); return; }
+  if(!state.db.recebimentos) state.db.recebimentos=[];
+  const nfFotos=n.nfAnexo?[n.nfAnexo]:[];
+  let count=0;
+  itens.forEach(it=>{ const sug=_nfItemSug(n,it); const decisao=it.decisao||sug.d; const t2=_tabela2(it.tipoProduto,it.temp);
+    state.db.recebimentos.push({ id:'rc'+Date.now()+Math.random().toString(36).slice(2,6),
+      tipo:'mp', tipoProduto:it.tipoProduto||'', produto:(it.produto||'').trim(), marca:(it.marca||'').trim(), fornecedor:(n.fornecedor||'').trim(), lote:(it.lote||'').trim(),
+      nf:(n.nf||'').trim(), data:n.data||state.today.date, validade:it.validade||'',
+      decisao, veicCheck:n.veicCheck||{}, docCheck:n.docCheck||{}, prodCheck:it.prodCheck||{},
+      peso:(it.peso||'').toString().trim(), temp:(it.temp||'').toString().trim(),
+      tempDecisao:t2?t2.d:'', tempMsg:t2?t2.msg:'',
+      motivo:(it.motivo||'').trim()||(decisao!=='aceito'?sug.motivos.join('; '):''), acao:(it.acao||'').trim(),
+      volumes:(it.volumes||'').toString().trim(), fotos:nfFotos.slice(), responsavel:getResp()||'', savedAt:new Date().toLocaleString('pt-BR'), origemNF:true });
+    count++;
+  });
+  logAudit('recebimento por NF', (n.fornecedor||'')+' — '+count+' item(ns) · NF '+(n.nf||'—'));
+  saveData(); toast('✅ '+count+' produto(s) salvos na NF '+(n.nf||'')); state.recebNF=null; navigate('recebimento');
+}
+function renderRecebNF(){
+  const n=nfEnsure();
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="state.recebNF=null;navigate('recebimento')"><i class="fas fa-arrow-left"></i> Recebimento</button>`;
+  html+=_regHeader('Recebimento por nota fiscal','RE001/POP1','Vários itens, 1 NF','#1F6F8B',null);
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Preencha o cabeçalho <b>uma vez</b> (fornecedor, NF, veículo, documento) e adicione quantos produtos vierem na mesma nota. Cada produto vira um registro próprio.</div>`;
+  const forns=(state.db.fornecedores||[]).map(f=>f.nome).filter(Boolean);
+  // cabeçalho
+  html+=`<div class="card"><div style="font-weight:700;margin-bottom:8px">Cabeçalho da nota</div>
+    <div class="field"><label>Fornecedor</label><input type="text" list="nf-forn" placeholder="Ex: Alecrim Pet" value="${_esc(n.fornecedor||'')}" oninput="setNF('fornecedor',this.value)"><datalist id="nf-forn">${forns.map(f=>`<option value="${_esc(f)}">`).join('')}</datalist></div>`;
+  if(FORN_FRACIONAM.some(f=>(n.fornecedor||'').toLowerCase().includes(f)) && n.tipoPadrao!=='acabado'){
+    html+=`<div style="background:#fff4e6;border:1px solid #D9922B;border-radius:9px;padding:8px 10px;margin-bottom:8px;font-size:12px;color:#8a5a12"><i class="fas fa-box-open"></i> Produto acabado p/ fracionar (ambiente). <button class="btn btn-sm" style="margin-top:5px;border-color:#D9922B;color:#8a5a12" onclick="nfSetTipoPadrao('acabado')">Usar tipo “Produto acabado”</button></div>`;
+  }
+  html+=`<div class="row2"><div class="field" style="margin-bottom:0"><label>Nota fiscal (NF)</label><input type="text" placeholder="Nº da NF" value="${_esc(n.nf||'')}" oninput="setNF('nf',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${n.data||state.today.date}" oninput="setNF('data',this.value)"></div></div>
+    <div class="field" style="margin-top:8px"><label>Anexar nota fiscal (foto/PDF)</label><input type="file" accept="image/*,application/pdf" onchange="nfFoto(this)">${n.nfAnexo?`<div style="font-size:11px;color:#2e7d32;margin-top:4px"><i class="fas fa-paperclip"></i> NF anexada</div>`:''}</div></div>`;
+  // veículo + documento (compartilhados)
+  html+=`<div class="card"><div style="font-weight:700;margin-bottom:2px">Veículo (6.4.2) — vale p/ a nota toda</div>`;
+  RECEB_VEIC.forEach(c=>{ html+=_checkRowHTML(c.q,(n.veicCheck||{})[c.id]||'', `setNFcheck('veic','${c.id}',`, c.na); });
+  html+=`</div><div class="card"><div style="font-weight:700;margin-bottom:2px">Documento e rótulo (6.4.3) — vale p/ a nota toda</div>`;
+  RECEB_DOC.forEach(c=>{ html+=_checkRowHTML(c.q,(n.docCheck||{})[c.id]||'', `setNFcheck('doc','${c.id}',`, c.na); });
+  html+=`</div>`;
+  // tipo padrão
+  html+=`<div class="card"><div style="font-weight:700;margin-bottom:6px">Tipo da maioria dos itens (os novos já vêm com ele)</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">`+RECEB_TIPOS.map(t=>`<button class="btn btn-sm" style="flex:1 1 30%;min-width:92px;${n.tipoPadrao===t.k?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="nfSetTipoPadrao('${t.k}')"><i class="fas ${t.ic}" style="font-size:11px"></i> ${t.lbl}</button>`).join('')+`</div></div>`;
+  // itens
+  html+=`<div style="font-weight:700;margin:14px 4px 8px">Produtos da nota (${n.itens.length})</div>`;
+  n.itens.forEach((it,i)=>{ const faixa=_tipoFaixa(it.tipoProduto); const sug=_nfItemSug(n,it); const dec=it.decisao||sug.d;
+    html+=`<div class="card" style="border:1px solid #bcd"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="font-size:13px">Item ${i+1}</b><button class="btn btn-icon btn-sm btn-danger" onclick="nfRemItem(${i})"><i class="fas fa-trash-alt"></i></button></div>`;
+    html+=`<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px">`+RECEB_TIPOS.map(t=>`<button class="btn btn-sm" style="flex:1 1 30%;min-width:84px;font-size:11px;${it.tipoProduto===t.k?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="nfSetItem(${i},'tipoProduto','${t.k}')">${t.lbl}</button>`).join('')+`</div>`;
+    html+=`<div class="field" style="margin-bottom:6px"><label>Produto</label><input type="text" placeholder="Ex: Coração bovino" value="${_esc(it.produto||'')}" oninput="nfSetItem(${i},'produto',this.value)"></div>
+      <div class="row2"><div class="field" style="margin-bottom:0"><label>Marca</label><input type="text" value="${_esc(it.marca||'')}" oninput="nfSetItem(${i},'marca',this.value)"></div>
+      <div class="field" style="margin-bottom:0"><label>Lote</label><input type="text" value="${_esc(it.lote||'')}" oninput="nfSetItem(${i},'lote',this.value)"></div></div>`;
+    if(faixa!=='ambiente'){ html+=`<div class="row2" style="margin-top:6px"><div class="field" style="margin-bottom:0"><label>Temperatura (°C)</label><input type="text" inputmode="decimal" value="${_esc(it.temp||'')}" oninput="nfSetItem(${i},'temp',this.value)" onchange="render()"></div>
+      <div class="field" style="margin-bottom:0"><label>Peso (kg)</label><input type="text" inputmode="decimal" value="${_esc(it.peso||'')}" oninput="nfSetItem(${i},'peso',this.value)"></div></div>
+      <div class="field" style="margin-top:6px"><label>Validade</label><input type="date" value="${it.validade||''}" oninput="nfSetItem(${i},'validade',this.value)"></div>`;
+      if(sug&&it.temp){ const t2=_tabela2(it.tipoProduto,it.temp); if(t2){ html+=`<div style="margin-top:6px;background:${_decCor[t2.d]}1a;border:1px solid ${_decCor[t2.d]};color:${_decCor[t2.d]};border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700"><i class="fas fa-temperature-half"></i> ${_decLbl[t2.d]} — ${t2.msg}</div>`; } }
+    } else { html+=`<div class="row2" style="margin-top:6px"><div class="field" style="margin-bottom:0"><label>Peso/quantidade</label><input type="text" inputmode="decimal" placeholder="kg" value="${_esc(it.peso||'')}" oninput="nfSetItem(${i},'peso',this.value)"></div>
+      <div class="field" style="margin-bottom:0"><label>Validade</label><input type="date" value="${it.validade||''}" oninput="nfSetItem(${i},'validade',this.value)"></div></div>`;
+      if(it.tipoProduto==='acabado') html+=`<div style="font-size:11px;color:#1b5e20;margin-top:4px"><i class="fas fa-circle-info"></i> Entra no relatório mensal como kg fracionado.</div>`;
+    }
+    if(it.tipoProduto){ html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);margin-top:8px">Checagens do produto</div>`;
+      (RECEB_CHECKS[it.tipoProduto]||[]).forEach(c=>{ html+=_checkRowHTML(c.q,(it.prodCheck||{})[c.id]||'', `nfSetItemCheck(${i},'${c.id}',`, false); }); }
+    html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);margin-top:8px">Decisão</div>
+      <div style="display:flex;gap:5px;margin-top:4px">`+['aceito','aceito_acao','recusado'].map(d=>`<button class="btn btn-sm" style="flex:1;font-weight:700;${dec===d?('background:'+_decCor[d]+';color:#fff;border-color:'+_decCor[d]):''}" onclick="nfSetItem(${i},'decisao','${d}')">${_decLbl[d]}</button>`).join('')+`</div>`;
+    if(sug.d!=='aceito'&&!it.decisao){ html+=`<div style="font-size:11px;color:${_decCor[sug.d]};margin-top:5px"><i class="fas fa-lightbulb"></i> Sugestão: <b>${_decLbl[sug.d]}</b>${sug.motivos.length?(' — '+sug.motivos[0]):''}</div>`; }
+    if(dec==='aceito_acao'){ html+=`<div class="field" style="margin-top:6px"><label>Ação tomada</label><input type="text" value="${_esc(it.acao||'')}" oninput="nfSetItem(${i},'acao',this.value)"></div>`; }
+    if(dec!=='aceito'){ html+=`<div class="field" style="margin-top:6px"><label>Motivo / NC</label><input type="text" value="${_esc(it.motivo||'')}" oninput="nfSetItem(${i},'motivo',this.value)"></div>`; }
+    html+=`</div>`;
+  });
+  html+=`<button class="btn btn-full" style="margin-bottom:10px" onclick="nfAddItem()"><i class="fas fa-plus"></i> Adicionar produto</button>`;
+  html+=`<button class="btn btn-primary btn-full" onclick="salvarRecebNF()"><i class="fas fa-save"></i> Salvar todos os produtos da NF</button>`;
+  document.getElementById('content').innerHTML=html;
+}
+// ════════ ANEXAR NF a um recebimento já feito (ex.: Gui tirou foto da caixa) ════════
+function _recebGrupos(){ const map={}; (state.db.recebimentos||[]).forEach(r=>{ const k=(r.fornecedor||'—')+'|'+(r.data||'')+'|'+(r.nf||''); if(!map[k]) map[k]={fornecedor:r.fornecedor||'—', data:r.data||'', nf:r.nf||'', ids:[], temNF:false, produtos:[]}; map[k].ids.push(r.id); map[k].produtos.push(r.produto||'—'); if((r.fotos||[]).length||r.nfAnexo) map[k].temNF=true; }); return Object.values(map).sort((a,b)=>(b.data||'').localeCompare(a.data||'')); }
+function anexarNFgrupo(input, key){ const f=input.files&&input.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=ev=>{ const [forn,data,nf]=key.split('|'); let count=0; (state.db.recebimentos||[]).forEach(r=>{ if((r.fornecedor||'—')===forn && (r.data||'')===data && (r.nf||'')===nf){ r.fotos=r.fotos||[]; r.fotos.unshift(ev.target.result); count++; } }); logAudit('anexou NF a recebimento', forn+' · '+fmtD(data)+' · '+count+' item(ns)'); saveData(); toast('✅ NF anexada a '+count+' item(ns)'); render(); }; rd.readAsDataURL(f); }
+function renderRecebAnexarNF(){
+  let html=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="navigate('recebimento')"><i class="fas fa-arrow-left"></i> Recebimento</button>`;
+  html+=_regHeader('Anexar nota fiscal','RE001/POP1','A um recebimento já feito','#8e44ad',null);
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Pro caso do Gui já ter batido a foto das caixas: escolha a entrega e anexe a NF em todos os itens de uma vez, sem recadastrar.</div>`;
+  const grupos=_recebGrupos();
+  if(!grupos.length){ html+=`<div class="empty"><i class="fas fa-file-invoice"></i><p>Nenhum recebimento ainda.</p></div>`; }
+  html+=grupos.slice(0,40).map(g=>{ const key=(g.fornecedor||'—')+'|'+(g.data||'')+'|'+(g.nf||''); const prod=g.produtos.slice(0,4).join(', ')+(g.produtos.length>4?('… +'+(g.produtos.length-4)):'');
+    return `<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${_esc(g.fornecedor)}</b> <span style="font-size:11px;color:var(--text-2)">${fmtD(g.data)}${g.nf?(' · NF '+_esc(g.nf)):''}</span></div>${g.temNF?`<span style="font-size:9px;font-weight:800;color:#2e7d32;background:#2e7d3214;border:1px solid #2e7d32;padding:2px 7px;border-radius:10px;white-space:nowrap">TEM ANEXO</span>`:`<span style="font-size:9px;font-weight:800;color:#C0392B;background:#C0392B14;border:1px solid #C0392B;padding:2px 7px;border-radius:10px;white-space:nowrap">SEM NF</span>`}</div>
+      <div style="font-size:11px;color:var(--text-2);margin-top:3px">${g.ids.length} item(ns): ${_esc(prod)}</div>
+      <label class="btn btn-sm btn-full" style="margin-top:8px;cursor:pointer"><i class="fas fa-paperclip"></i> ${g.temNF?'Trocar/incluir NF':'Anexar NF a estes itens'}<input type="file" accept="image/*,application/pdf" style="display:none" onchange="anexarNFgrupo(this,'${key.replace(/'/g,"\\'")}')"></label></div>`;
+  }).join('');
+  document.getElementById('content').innerHTML=html;
+}
 function renderRecebimento(){
   if(!state.db.recebimentos) state.db.recebimentos=[];
   const e=state.recebEdit||{}; const tipo=e.tipo||'mp';
@@ -3664,6 +3770,10 @@ function renderRecebimento(){
   const sel=(k,val)=>v(k)===val?' selected':'';
   const dopts=(tipo==='emb'?INV_EMBALAGENS.concat(INV_ETIQUETAS):mpSugestoes()).map(n=>`<option value="${n.replace(/"/g,'&quot;')}">`).join('');
   let html=`<div class="card-title" style="margin-bottom:12px;font-size:17px;font-family:'Coolvetica','DM Sans',sans-serif">Recebimento (RE001/POP1 Rev04)</div>`;
+  html+=`<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+    <button class="btn btn-sm" style="flex:1 1 46%;min-width:150px;background:#eef4f6;color:#1F6F8B;border-color:#bcd;font-weight:700" onclick="navigate('recebnf')"><i class="fas fa-file-invoice"></i> Nota fiscal (vários itens)</button>
+    <button class="btn btn-sm" style="flex:1 1 46%;min-width:150px;background:#f3eef7;color:#8e44ad;border-color:#d9c6e6;font-weight:700" onclick="navigate('recebanexo')"><i class="fas fa-paperclip"></i> Anexar NF a recebimento</button></div>`;
+  html+=`<div style="font-size:11px;color:var(--text-3);margin:-4px 2px 10px"><i class="fas fa-circle-info"></i> Abaixo: recebimento de <b>1 item</b> (foto da caixa / IA). Pra vários produtos na mesma nota, use "Nota fiscal (vários itens)".</div>`;
   html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#fdf0e3;color:#b05600;border-color:#f0cfa0;font-weight:700" onclick="navigate('invgui')"><i class="fas fa-boxes-stacked"></i> Inventário da semana (o que tem em estoque)</button>`;
   html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#eef4f6;color:#1F6F8B;border-color:#bcd;font-weight:700" onclick="navigate('cadastros')"><i class="fas fa-folder-open"></i> Fornecedores e cadastros</button>`;
   html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#fbeceb;color:#C0392B;border-color:#f0c8c3;font-weight:700" onclick="navigate('cozimento')"><i class="fas fa-fire-burner"></i> Cozimento de carnes (QR)</button>`;
