@@ -4425,7 +4425,8 @@ function verAguaReg(id){ const r=(state.db.aguaReg||[]).find(x=>x.id===id); if(!
       ? `<a href="${r.anexo}" target="_blank" class="btn btn-full" style="margin-top:12px;background:#16a085;color:#fff;border-color:#16a085"><i class="fas fa-file-pdf"></i> Abrir conta anexada (PDF)</a>`
       : `<div style="margin-top:12px"><div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-2);margin-bottom:5px">Conta anexada</div><a href="${r.anexo}" target="_blank"><img src="${r.anexo}" style="max-width:100%;border:1px solid var(--border);border-radius:8px;display:block"></a><div style="font-size:10px;color:var(--text-3);margin-top:3px">Toque na imagem para abrir em tamanho grande.</div></div>`;
   } else { anexo=`<div style="font-size:11px;color:var(--text-3);margin-top:12px">Nenhum anexo foi guardado neste registro.</div>`; }
-  openModal(`<div class="modal-title">Conta registrada — ${r.data?fmtD(r.data):fmtD(r.agendada)} <button class="btn btn-sm" onclick="closeModal()">✕</button></div><table style="width:100%;border-collapse:collapse;font-size:13px">${rows}</table>${anexo}`);
+  const verif=_verifRegBlock('aguaReg', r.id);
+  openModal(`<div class="modal-title">Conta registrada — ${r.data?fmtD(r.data):fmtD(r.agendada)} <button class="btn btn-sm" onclick="closeModal()">✕</button></div><table style="width:100%;border-collapse:collapse;font-size:13px">${rows}</table>${verif}${anexo}`);
 }
 /* ============================================================
    AUDITABILIDADE — detalhe completo de qualquer registro + central
@@ -4450,6 +4451,23 @@ function _anexoHTML(v,label){ if(!_isDataURL(v)) return ''; const pdf=/^data:app
             :`<a href="${v}" target="_blank" style="display:inline-block;margin:4px 6px 0 0"><img src="${v}" style="height:76px;border-radius:7px;border:1px solid var(--border)"></a>`;
 }
 function _regTemAnexo(r){ if(!r) return false; if((r.fotos||[]).length) return true; if((r.anexos||[]).length) return true; return _REG_ANEXO_KEYS.some(k=>r[k]); }
+function markVerifReg(store,id,val){ const key=store+'|'+id; if(!state.db.verifRec) state.db.verifRec={}; const cur=state.db.verifRec[key]||{}; state.db.verifRec[key]={resultado:(cur.resultado===val?'':val), obs:cur.obs||'', verificador:getResp()||'RT', data:state.today.date, savedAt:new Date().toLocaleString('pt-BR')}; logAudit('verificação RT (registro)', store+' · '+id+' · '+(_verifLabel(val)||'desmarcado')); saveData(); if(store==='aguaReg') verAguaReg(id); else verReg(store,id); }
+function setVerifRegObs(store,id,val){ const key=store+'|'+id; if(!state.db.verifRec) state.db.verifRec={}; const cur=state.db.verifRec[key]||{resultado:'',verificador:getResp()||'RT',data:state.today.date,savedAt:new Date().toLocaleString('pt-BR')}; cur.obs=val; cur.verificador=getResp()||cur.verificador; state.db.verifRec[key]=cur; saveData(); }
+function _verifRegBlock(store,id){
+  const key=store+'|'+id; const v=(state.db.verifRec||{})[key]||{}; const isRT=(state.role==='lorian');
+  const cor=v.resultado?_verifColor(v.resultado):'#8a5a12';
+  let h=`<div style="margin:12px 0;padding:10px 12px;border-radius:9px;border:1px solid ${v.resultado?_verifColor(v.resultado):'#ecd9ad'};background:${v.resultado?(_verifColor(v.resultado)+'14'):'#fbf3e3'}">
+    <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:${cor}"><i class="fas fa-user-check"></i> Verificação da RT</div>`;
+  if(v.resultado){ h+=`<div style="font-size:12px;margin-top:2px"><b style="color:${_verifColor(v.resultado)}">${_verifLabel(v.resultado)}</b> · por ${_esc(v.verificador||'RT')} em ${fmtD(v.data)}${v.obs?`<div style="color:var(--text-2)">Obs: ${_esc(v.obs)}</div>`:''}</div>`; }
+  else { h+=`<div style="font-size:12px;margin-top:2px;color:#8a5a12">${isRT?'Confira o registro e marque abaixo.':'Ainda não verificada pela RT.'}</div>`; }
+  if(isRT){ const idc=(''+id).replace(/'/g,"\\'");
+    const b=(val,lbl,c)=>`<button class="btn btn-sm" style="padding:5px 10px;font-weight:700;${v.resultado===val?('background:'+c+';color:#fff;border-color:'+c):''}" onclick="markVerifReg('${store}','${idc}','${val}')">${lbl}</button>`;
+    h+=`<div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap">${b('conforme','✓ Conforme','#2e7d32')}${b('ressalva','Ressalva','#b8860b')}${b('naoconforme','✗ Não conforme','#C0392B')}</div>
+    <input type="text" placeholder="Observação da RT (opcional)" value="${_esc(v.obs||'')}" oninput="setVerifRegObs('${store}','${idc}',this.value)" style="width:100%;margin-top:6px;font-size:12px">`;
+    if(v.resultado==='naoconforme'||v.resultado==='ressalva') h+=`<button class="btn btn-sm btn-full" style="margin-top:6px;border-color:#8e44ad;color:#8e44ad" onclick="novoPlanoDe('Verificação — ${store} — ${_verifLabel(v.resultado)}')"><i class="fas fa-clipboard-list"></i> Abrir plano de ação</button>`;
+  }
+  h+=`</div>`; return h;
+}
 function verReg(store,id){
   const arr=state.db[store]||[]; const r=arr.find(x=>x.id===id); if(!r){ toast('Registro não encontrado'); return; }
   const titulos={recebimentos:'Recebimento',manutencao:'Manutenção',pragas:'Praga constatada',iscas:'Isca',treinamentos:'Treinamento',calibracoes:'Calibração',residuos:'Coleta de resíduo',carnesCozidas:'Cozimento',inspecaoPreOp:'Higienização fim do dia',conduta:'Conduta do colaborador',higienePessoal:'Higiene / conduta do dia',produtosLimpeza:'Produto de limpeza',prestadores:'Prestador',fornecedores:'Fornecedor',agua:'Água — cloro/pH'};
@@ -4476,7 +4494,7 @@ function verReg(store,id){
   (r.fotos||[]).forEach(f=>{ anexos+=_anexoHTML(f,'Foto'); });
   (r.anexos||[]).forEach(a=>{ if(a&&a.d) anexos+=_anexoHTML(a.d, a.n||'Anexo'); });
   body+= anexos?`<div style="font-weight:700;margin:12px 0 5px">Documentos / fotos</div><div>${anexos}</div>`:`<div style="font-size:11px;color:var(--text-3);margin-top:10px">Sem documento ou foto anexada neste registro.</div>`;
-  openModal(`<div class="modal-title">${titulos[store]||'Registro'}${dt?(' — '+fmtD(dt)):''} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>${head}${body}`);
+  openModal(`<div class="modal-title">${titulos[store]||'Registro'}${dt?(' — '+fmtD(dt)):''} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>${head}${_verifRegBlock(store,id)}${body}`);
 }
 const AUDIT_STORES=[
   {store:'recebimentos',tipo:'Recebimento',ic:'fa-truck-ramp-box',cor:'#2e7d32',resumo:r=>`${r.produto||''} · ${({aceito:'Aceito',aceito_acao:'Aceito c/ação',recusado:'Recusado'})[r.decisao]||''}`},
@@ -4500,19 +4518,24 @@ function renderRegistrosAuditaveis(){
   const all=_auditItems(); let items=all;
   if(state.auditMes) items=items.filter(x=>(x.d||'').slice(0,7)===state.auditMes);
   if(state.auditTipo) items=items.filter(x=>x.cfg.store===state.auditTipo);
+  if(state.auditPend) items=items.filter(x=>{ const vv=(state.db.verifRec||{})[x.cfg.store+'|'+x.r.id]; return !(vv&&vv.resultado); });
   let html=_voltar()+_regHeader('Registros auditáveis','BPF · Auditoria','Toque para ver tudo','#2e7d32',null);
   html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Cada registro abre completo: dados, documento/foto, <b>quem registrou</b> e <b>horário</b>. Para a conferência mensal do MAPA, gere o PDF no fim da página.</div>`;
   const meses=[...new Set(all.map(x=>(x.d||'').slice(0,7)).filter(Boolean))].sort().reverse();
   html+=`<div class="row2" style="margin-bottom:8px"><div class="field" style="margin-bottom:0"><label>Mês</label><select onchange="state.auditMes=this.value;render()"><option value="">Todos os meses</option>${meses.map(m=>`<option value="${m}"${state.auditMes===m?' selected':''}>${_mesLabel(m)}</option>`).join('')}</select></div>
     <div class="field" style="margin-bottom:0"><label>Tipo</label><select onchange="state.auditTipo=this.value;render()"><option value="">Todos os tipos</option>${AUDIT_STORES.map(c=>`<option value="${c.store}"${state.auditTipo===c.store?' selected':''}>${c.tipo}</option>`).join('')}</select></div></div>`;
-  html+=`<div style="font-size:11px;color:var(--text-3);margin-bottom:8px">${items.length} registro(s)${(state.auditMes||state.auditTipo)?(' · '+all.length+' no total'):''}</div>`;
+  html+=`<button class="btn btn-sm" style="margin-bottom:8px;${state.auditPend?'background:#b8860b;color:#fff;border-color:#b8860b':''}" onclick="state.auditPend=!state.auditPend;render()"><i class="fas fa-user-clock"></i> ${state.auditPend?'Mostrando só pendentes de RT':'Só pendentes de verificação RT'}</button>`;
+  html+=`<div style="font-size:11px;color:var(--text-3);margin-bottom:8px">${items.length} registro(s)${(state.auditMes||state.auditTipo||state.auditPend)?(' · '+all.length+' no total'):''}</div>`;
   if(!items.length) html+=`<div class="empty"><i class="fas fa-folder-open"></i><p>Nenhum registro neste filtro.</p></div>`;
   html+=items.slice(0,300).map(x=>{ const r=x.r,c=x.cfg; const anexo=_regTemAnexo(r); const call=c.ver==='agua'?`verAguaReg('${r.id}')`:`verReg('${c.store}','${r.id}')`;
+    const vv=(state.db.verifRec||{})[c.store+'|'+r.id]; const vcor=vv&&vv.resultado?_verifColor(vv.resultado):'#b8860b';
+    const chip=`<span style="font-size:9px;font-weight:800;color:${vcor};background:${vcor}14;border:1px solid ${vcor};padding:2px 6px;border-radius:10px;white-space:nowrap">${vv&&vv.resultado?('RT: '+_verifLabel(vv.resultado)):'RT pendente'}</span>`;
     return `<button class="pkt-section" style="display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:7px;cursor:pointer;padding:11px 12px" onclick="${call}">
       <div style="width:36px;height:36px;border-radius:9px;background:${c.cor};display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto"><i class="fas ${c.ic}"></i></div>
       <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13px">${c.tipo}${anexo?' <i class="fas fa-paperclip" style="color:#2e7d32;font-size:10px"></i>':''}</div>
         <div style="font-size:11px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_esc(c.resumo(r))}</div>
-        <div style="font-size:10px;color:var(--text-3)">${x.d?fmtD(x.d):'—'} · ${_esc(r.responsavel||'—')}${x.ts?(' · '+_esc(x.ts)):''}</div></div>
+        <div style="font-size:10px;color:var(--text-3)">${x.d?fmtD(x.d):'—'} · ${_esc(r.responsavel||'—')}${x.ts?(' · '+_esc(x.ts)):''}</div>
+        <div style="margin-top:4px">${chip}</div></div>
       <i class="fas fa-eye" style="color:var(--text-3);flex:0 0 auto"></i></button>`; }).join('');
   html+=`<button class="gen-btn" style="border-radius:10px;width:100%;margin-top:12px" onclick="navigate('relmensal')"><i class="fas fa-file-pdf"></i> Gerar relatório mensal (MAPA)</button>`;
   document.getElementById('content').innerHTML=html;
@@ -5194,9 +5217,20 @@ function renderMonitor(which){
   }
   else if(which==='agua'){
     const arr=(state.db.agua||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''));
-    if(!arr.length) html+=_monEmpty('Nenhuma análise de água lançada.');
+    html+=`<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-2);margin:4px 0 6px">Cloro e pH (quinzenal)</div>`;
+    if(!arr.length) html+=_monEmpty('Nenhuma análise de cloro/pH lançada.');
     html+=arr.map(r=>`<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(r.data)}</div>
       <div style="font-size:12px;color:var(--text-2);margin-top:2px">${r.cloro?('Cloro '+_esc(r.cloro)+' · '):''}${r.ph?('pH '+_esc(r.ph)+' · '):''}${r.tampa?('Tampa '+_esc(r.tampa)+' · '):''}${r.higienizacao?('Higienização '+_esc(r.higienizacao)):''}</div>${_recVerifBlock('agua',r.id)}</div>`).join('');
+    const ar=(state.db.aguaReg||[]).slice().sort((a,b)=>((b.data||b.agendada||'')).localeCompare(a.data||a.agendada||''));
+    html+=`<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-2);margin:14px 0 6px">Contas e análises — COPASA, microbiológica, caixa d'água</div>`;
+    html+=`<div style="font-size:11px;color:var(--text-3);margin:-2px 0 7px">A Renata lança a conta/laudo (monitoramento). Você confere e marca <b>Conforme</b> ou <b>Não conforme</b> (verificação da RT).</div>`;
+    if(!ar.length) html+=_monEmpty('Nenhuma conta ou análise lançada.');
+    html+=ar.map(r=>{ const info=AGUA_INFO[r.tipo]||{}; const dt=r.data||r.agendada;
+      const campos=['cloro','coliformes','ecoli','turbidez','cor'].filter(k=>r[k]).map(k=>(_REGLBL[k]||k)+' '+_esc(r[k])).join(' · ');
+      return `<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${_esc(info.lbl||r.tipo||'Água')} · ${fmtD(dt)}</div>
+        <div style="font-size:12px;color:var(--text-2);margin-top:2px">${r.resultado?('<b>'+_esc(r.resultado)+'</b>'):''}${campos?(' · '+campos):''}${r.executor?(' · '+_esc(r.executor)):''}${r.anexo?' · <span style="color:#2e7d32"><i class="fas fa-paperclip"></i> anexo</span>':''}</div>
+        <button class="btn btn-sm" style="margin-top:6px" onclick="verAguaReg('${r.id}')"><i class="fas fa-eye"></i> Ver conta / anexo</button>${_recVerifBlock('aguaReg',r.id)}</div>`;
+    }).join('');
   }
   else if(which==='conduta'){
     const arr=(state.db.conduta||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''));
@@ -5229,7 +5263,7 @@ function renderMonitor(which){
     html+=pg.map(r=>`<div class="pkt-section"><div style="font-weight:700;font-size:13px;color:#2471a3">${fmtD(r.data)} · ${_esc(r.tipoPraga)||'praga'}</div><div style="font-size:12px;color:var(--text-2)">${_esc(r.local)||''}${r.quantidade?(' · qtd '+_esc(r.quantidade)):''}${r.estado?(' · '+_esc(r.estado)):''}</div>${_recVerifBlock('pragas',r.id)}</div>`).join('');
     html+=`<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-2);margin:12px 0 6px">Iscas</div>`;
     if(!isc.length) html+=_monEmpty('Nenhuma isca registrada.');
-    html+=isc.map(r=>`<div class="pkt-section"><div style="font-size:12px"><b>Isca ${_esc(r.numIsca)||'—'}</b> · ${fmtD(r.data)} · veneno ${_esc(r.qtdVeneno)||'—'} · praga: ${_esc(r.presenca)||'—'}</div></div>`).join('');
+    html+=isc.map(r=>`<div class="pkt-section"><div style="font-size:12px"><b>Isca ${_esc(r.numIsca)||'—'}</b> · ${fmtD(r.data)} · veneno ${_esc(r.qtdVeneno)||'—'} · praga: ${_esc(r.presenca)||'—'}</div>${_recVerifBlock('iscas',r.id)}</div>`).join('');
   }
   else if(which==='manutencao'){
     const arr=(state.db.manutencao||[]).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''));
@@ -6883,7 +6917,40 @@ function salvarCozimento(){
   logAudit('cozimento de carne', (e.produto||'')+' — '+e.total+'kg em '+e.pacotes+'×'+e.pesoPacote+'kg');
   saveData(); toast('✅ Cozimento registrado'); state.cozEdit=null; state.cozFeito=id; navigate('cozimento');
 }
-function delCozida(id){ if(!confirm('Apagar este cozimento?')) return; state.db.carnesCozidas=(state.db.carnesCozidas||[]).filter(c=>c.id!==id); saveData(); render(); }
+function delCozida(id){ if(!confirm('Apagar este cozimento?')) return; state.db.carnesCozidas=(state.db.carnesCozidas||[]).filter(c=>c.id!==id); if(state.cozAberto===id) state.cozAberto=null; saveData(); render(); }
+// ── Cozimento em etapas: abre o registro do dia, adiciona temperatura ao longo, fecha e gera QR ──
+function _cozOpen(id){ return (state.db.carnesCozidas||[]).find(c=>c.id===id); }
+function iniciarCozimento(){
+  const e=state.cozEdit||{lotes:[]};
+  if(!e.lotes||!e.lotes.length){ toast('⚠️ Leia o QR ou escolha ao menos uma carne crua'); return; }
+  if(!state.db.carnesCozidas) state.db.carnesCozidas=[];
+  const id='cz'+Date.now()+Math.random().toString(36).slice(2,5);
+  state.db.carnesCozidas.push({ id, data:e.data||state.today.date, produto:(e.produto||'').trim()||((e.lotes[0]&&e.lotes[0].produto)||'Carne cozida'),
+    lotesCruaIds:e.lotes.map(l=>l.id), lotesCruaInfo:e.lotes, temps:[],
+    total:'', pacotes:'', pesoPacote:'', status:'aberto',
+    responsavel:getResp()||'', abertoPor:getResp()||'', abertoEm:new Date().toLocaleString('pt-BR'), savedAt:new Date().toLocaleString('pt-BR') });
+  logAudit('cozimento iniciado', (e.produto||'')+' — '+e.lotes.map(l=>l.produto).join(', '));
+  state.cozEdit=null; state.cozAberto=id; saveData(); toast('✅ Cozimento aberto — registre as temperaturas ao longo do dia'); render();
+}
+function abrirCozimento(id){ state.cozAberto=id; state.cozFeito=null; render(); }
+function cozAbertoAddLote(id,recebId){ const c=_cozOpen(id); if(!c) return; const r=(state.db.recebimentos||[]).find(x=>x.id===recebId); if(!r) return;
+  c.lotesCruaInfo=c.lotesCruaInfo||[]; if(c.lotesCruaInfo.some(l=>l.id===recebId)){ toast('Essa caixa já está na lista'); return; }
+  c.lotesCruaInfo.push({id:r.id,produto:r.produto,fornecedor:r.fornecedor,lote:r.lote,nf:r.nf,temp:r.temp,data:r.data}); c.lotesCruaIds=c.lotesCruaInfo.map(l=>l.id); saveData(); render(); }
+function cozAbertoLerQR(id){ abrirScanner(code=>{ const q=_resolveQR(code); if(q.tipo==='cr'&&q.rec){ cozAbertoAddLote(id,q.rec.id); } else if(q.tipo==='cr'){ toast('⚠️ Caixa não encontrada na central'); } else { toast('⚠️ Esse QR não é de carne crua'); } }, 'QR da caixa de carne crua'); }
+function cozAbertoRemLote(id,lid){ const c=_cozOpen(id); if(!c) return; c.lotesCruaInfo=(c.lotesCruaInfo||[]).filter(l=>l.id!==lid); c.lotesCruaIds=c.lotesCruaInfo.map(l=>l.id); saveData(); render(); }
+function cozAbertoAddTemp(id){ const c=_cozOpen(id); if(!c) return; c.temps=c.temps||[]; c.temps.push({m:new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}); saveData(); render(); }
+function cozAbertoSetTemp(id,i,field,val){ const c=_cozOpen(id); if(!c) return; c.temps=c.temps||[]; if(!c.temps[i]) c.temps[i]={}; c.temps[i][field]=val; saveData(); }
+function cozAbertoRemTemp(id,i){ const c=_cozOpen(id); if(!c) return; c.temps.splice(i,1); saveData(); render(); }
+function cozAbertoSet(id,field,val){ const c=_cozOpen(id); if(!c) return; c[field]=val; saveData(); }
+function fecharCozimento(id){ const c=_cozOpen(id); if(!c) return;
+  const temps=(c.temps||[]).filter(t=>t&&(''+(t.t||'')).trim()!=='');
+  if(!temps.length){ toast('⚠️ Registre ao menos uma temperatura de cozimento'); return; }
+  if(!(c.total&&(''+c.total).trim())){ toast('⚠️ Informe o total que saiu (kg)'); return; }
+  if(!(c.pacotes&&(''+c.pacotes).trim())){ toast('⚠️ Informe em quantos pacotes'); return; }
+  if(!(c.pesoPacote&&(''+c.pesoPacote).trim())){ toast('⚠️ Informe o peso de cada pacote'); return; }
+  c.temps=temps; c.status='fechado'; c.fechadoPor=getResp()||''; c.fechadoEm=new Date().toLocaleString('pt-BR'); c.savedAt=new Date().toLocaleString('pt-BR'); c.responsavel=c.responsavel||getResp()||'';
+  logAudit('cozimento fechado', (c.produto||'')+' — '+c.total+'kg em '+c.pacotes+'×'+c.pesoPacote+'kg');
+  state.cozAberto=null; state.cozFeito=id; saveData(); toast('✅ Cozimento fechado — gere os QR dos pacotes'); render(); }
 // imprime N etiquetas — uma por pacote (QR único por pacote)
 function imprimirEtiquetasPacotes(cozidaId){
   const c=(state.db.carnesCozidas||[]).find(x=>x.id===cozidaId); if(!c) return;
@@ -6900,46 +6967,76 @@ function etiquetaCrua(recebId){ const r=(state.db.recebimentos||[]).find(x=>x.id
   imprimirEtiqueta('PNCR|'+recebId, [r.produto||'Carne crua', 'CRUA · Lote '+(r.lote||(r.data||'').replace(/-/g,'')), 'Forn '+(r.fornecedor||'—')+(r.nf?(' · NF '+r.nf):''), 'Receb '+fmtD(r.data)+(r.validade?(' · Val '+fmtD(r.validade)):''), (r.volumes?(r.volumes+' volume(s)'):'')+(r.temp?(' · '+r.temp+'°C'):''), 'PNCR|'+recebId]); }
 function _cozResumo(c){ const n=c.pacotes||'?'; return `${c.total||'?'} kg em ${n} pacotes${c.pesoPacote?(' de '+c.pesoPacote+' kg'):''}`; }
 function renderCozimento(){
-  const e=state.cozEdit||{lotes:[],temps:[{}]};
-  if(!e.temps) e.temps=[{}];
   let html=_voltar()+_regHeader('Cozimento de carnes','POP produção','Carne crua → cozida → pacotes','#C0392B',null);
+  // ===== tela de sucesso (depois de fechar) =====
   if(state.cozFeito){ const c=(state.db.carnesCozidas||[]).find(x=>x.id===state.cozFeito);
     if(c){ const N=Math.max(1,parseInt(c.pacotes)||1);
-      html+=`<div class="card" style="border:1.5px solid #2e7d32;background:#f1f8f1"><div style="font-weight:800;color:#2e7d32;margin-bottom:6px"><i class="fas fa-circle-check"></i> Cozimento salvo</div>
+      html+=`<div class="card" style="border:1.5px solid #2e7d32;background:#f1f8f1"><div style="font-weight:800;color:#2e7d32;margin-bottom:6px"><i class="fas fa-circle-check"></i> Cozimento fechado</div>
       <div style="font-size:13px"><b>${_esc(c.produto)}</b> · ${_cozResumo(c)}</div>
       <div style="font-size:12px;color:var(--text-2);margin-top:3px">Vão sair <b>${N} etiquetas</b> (uma por pacote), cada uma com seu QR.</div>
       <div style="text-align:center;margin:10px 0"><img src="${_qrDataURL('PNCZ|'+c.id+'|1',5)}" style="width:140px;height:140px"><div style="font-size:11px;color:var(--text-3)">exemplo: pacote 1/${N}</div></div>
       <button class="btn btn-primary btn-full" onclick="imprimirEtiquetasPacotes('${c.id}')"><i class="fas fa-print"></i> Imprimir as ${N} etiquetas</button>
-      <button class="btn btn-full" style="margin-top:8px" onclick="state.cozFeito=null;render()">Registrar outro cozimento</button></div>`;
+      <button class="btn btn-full" style="margin-top:8px" onclick="state.cozFeito=null;render()">Voltar ao cozimento</button></div>`;
       document.getElementById('content').innerHTML=html; return; }
   }
-  // 1) carne crua
-  html+=`<div class="card"><div style="font-weight:700;margin-bottom:8px">1 · Qual carne crua vai cozinhar hoje</div>
-    <div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn btn-primary btn-full" onclick="cozLerQR()"><i class="fas fa-qrcode"></i> Ler QR da caixa</button></div>`;
-  const rec=_carnesCruaRecentes();
-  if(rec.length){ html+=`<div style="font-size:11px;color:var(--text-2);margin-bottom:4px">Ou escolha da lista:</div><div style="display:flex;flex-direction:column;gap:5px">`;
-    html+=rec.map(r=>`<button class="btn btn-sm" style="justify-content:flex-start" onclick="cozAddLote('${r.id}')"><i class="fas fa-plus" style="color:#2e7d32"></i> ${_esc(r.produto)} <span style="color:var(--text-3);font-size:10px;margin-left:auto">${fmtD(r.data)}${r.lote?(' · '+_esc(r.lote)):''}</span></button>`).join('')+`</div>`; }
-  if(e.lotes&&e.lotes.length){ html+=`<div style="margin-top:10px;font-size:11px;font-weight:700;color:#2e7d32">Selecionados:</div>`;
-    html+=e.lotes.map(l=>`<div class="custom-entry" style="background:#eef7ee"><span class="ce-name">${_esc(l.produto)}</span><span class="ce-detail">${l.lote?('lote '+_esc(l.lote)):fmtD(l.data)}</span><button onclick="cozRemLote('${l.id}')">×</button></div>`).join(''); }
-  html+=`<div class="field" style="margin-top:10px"><label>Produto (carne cozida)</label><input type="text" placeholder="Ex: Peito de frango cozido" value="${_esc(e.produto||'')}" oninput="setCoz('produto',this.value)"></div></div>`;
-  // 2) monitoramento (temperaturas)
-  html+=`<div class="card"><div style="font-weight:700;margin-bottom:4px">2 · Monitoramento do cozimento</div>
-    <div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Registre a(s) temperatura(s) medida(s) durante o cozimento (conforme o POP).</div>`;
-  e.temps.forEach((t,i)=>{ html+=`<div class="row2" style="margin-bottom:6px;align-items:center"><div class="field" style="margin-bottom:0"><label>Temperatura (°C)</label><input type="text" inputmode="decimal" placeholder="Ex: 85" value="${_esc(t.t||'')}" oninput="cozSetTemp(${i},'t',this.value)"></div>
-    <div class="field" style="margin-bottom:0"><label>Momento / hora</label><div style="display:flex;gap:6px"><input type="text" placeholder="Ex: fim / 14:30" value="${_esc(t.m||'')}" oninput="cozSetTemp(${i},'m',this.value)">${e.temps.length>1?`<button class="btn btn-icon btn-sm btn-danger" onclick="cozRemTemp(${i})"><i class="fas fa-trash-alt"></i></button>`:''}</div></div></div>`; });
-  html+=`<button class="btn btn-sm" onclick="cozAddTemp()"><i class="fas fa-plus"></i> Adicionar temperatura</button></div>`;
-  // 3) saída (você escreve)
-  html+=`<div class="card"><div style="font-weight:700;margin-bottom:4px">3 · O que saiu (você escreve)</div>
-    <div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Nada é calculado automático — anote o que você mediu e contou.</div>
-    <div class="field"><label>Total que saiu (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 30" value="${_esc(e.total||'')}" oninput="setCoz('total',this.value)"></div>
-    <div class="row2"><div class="field" style="margin-bottom:0"><label>Fracionado em quantos pacotes</label><input type="text" inputmode="numeric" placeholder="Ex: 10" value="${_esc(e.pacotes||'')}" oninput="setCoz('pacotes',this.value)"></div>
-    <div class="field" style="margin-bottom:0"><label>Peso de cada pacote (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 2" value="${_esc(e.pesoPacote||'')}" oninput="setCoz('pesoPacote',this.value)"></div></div>
-    <div class="field" style="margin-top:8px"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setCoz('data',this.value)"></div>
-    <button class="btn btn-primary btn-full" style="margin-top:12px;background:#C0392B;border-color:#C0392B" onclick="salvarCozimento()"><i class="fas fa-save"></i> Salvar e gerar os QR dos pacotes</button></div>`;
-  // histórico
-  const hist=[...(state.db.carnesCozidas||[])].reverse().slice(0,10);
+  // ===== cozimento ABERTO (continuar: temperaturas + saída) =====
+  if(state.cozAberto){ const c=_cozOpen(state.cozAberto);
+    if(c && c.status==='aberto'){
+      html+=`<button class="btn btn-sm" style="margin-bottom:10px" onclick="state.cozAberto=null;render()"><i class="fas fa-arrow-left"></i> Cozimentos</button>`;
+      html+=`<div class="card" style="border:1.5px solid #C0392B;background:#fff6f4"><div style="font-weight:800;color:#C0392B"><i class="fas fa-fire-burner"></i> Em andamento — ${_esc(c.produto)}</div>
+        <div style="font-size:11px;color:var(--text-2);margin-top:2px">Aberto ${c.abertoEm||''}${c.abertoPor?(' · por '+_esc(c.abertoPor)):''} · ${fmtD(c.data)}</div></div>`;
+      // carnes cruas de origem
+      html+=`<div class="card"><div style="font-weight:700;margin-bottom:6px">1 · Carnes cruas (caixas bipadas)</div>`;
+      html+=(c.lotesCruaInfo||[]).map(l=>`<div class="custom-entry" style="background:#eef7ee"><span class="ce-name">${_esc(l.produto)}</span><span class="ce-detail">${l.lote?('lote '+_esc(l.lote)):fmtD(l.data)}${l.fornecedor?(' · '+_esc(l.fornecedor)):''}</span><button onclick="cozAbertoRemLote('${c.id}','${l.id}')">×</button></div>`).join('')||`<div style="font-size:12px;color:var(--text-3)">Nenhuma caixa.</div>`;
+      html+=`<button class="btn btn-sm btn-full" style="margin-top:8px" onclick="cozAbertoLerQR('${c.id}')"><i class="fas fa-qrcode"></i> Bipar mais uma caixa</button>`;
+      const rec=_carnesCruaRecentes().filter(r=>!(c.lotesCruaIds||[]).includes(r.id));
+      if(rec.length){ html+=`<div style="font-size:11px;color:var(--text-2);margin:8px 0 4px">Ou escolher da lista:</div><div style="display:flex;flex-direction:column;gap:5px">`+rec.slice(0,12).map(r=>`<button class="btn btn-sm" style="justify-content:flex-start" onclick="cozAbertoAddLote('${c.id}','${r.id}')"><i class="fas fa-plus" style="color:#2e7d32"></i> ${_esc(r.produto)} <span style="color:var(--text-3);font-size:10px;margin-left:auto">${fmtD(r.data)}${r.lote?(' · '+_esc(r.lote)):''}</span></button>`).join('')+`</div>`; }
+      html+=`<div class="field" style="margin-top:10px"><label>Produto (carne cozida)</label><input type="text" value="${_esc(c.produto||'')}" onchange="cozAbertoSet('${c.id}','produto',this.value)"></div></div>`;
+      // temperaturas (ao longo do dia)
+      html+=`<div class="card"><div style="font-weight:700;margin-bottom:4px">2 · Temperaturas do cozimento</div>
+        <div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Vá adicionando a cada medição — fica tudo salvo neste cozimento.</div>`;
+      const temps=c.temps||[];
+      if(!temps.length) html+=`<div style="font-size:12px;color:var(--text-3);margin-bottom:6px">Nenhuma temperatura ainda.</div>`;
+      temps.forEach((t,i)=>{ html+=`<div class="row2" style="margin-bottom:6px;align-items:center"><div class="field" style="margin-bottom:0"><label>Temperatura (°C)</label><input type="text" inputmode="decimal" placeholder="Ex: 85" value="${_esc(t.t||'')}" onchange="cozAbertoSetTemp('${c.id}',${i},'t',this.value)"></div>
+        <div class="field" style="margin-bottom:0"><label>Momento / hora</label><div style="display:flex;gap:6px"><input type="text" placeholder="Ex: fim / 14:30" value="${_esc(t.m||'')}" onchange="cozAbertoSetTemp('${c.id}',${i},'m',this.value)"><button class="btn btn-icon btn-sm btn-danger" onclick="cozAbertoRemTemp('${c.id}',${i})"><i class="fas fa-trash-alt"></i></button></div></div></div>`; });
+      html+=`<button class="btn btn-sm" onclick="cozAbertoAddTemp('${c.id}')"><i class="fas fa-plus"></i> Adicionar temperatura</button></div>`;
+      // saída (no fim)
+      html+=`<div class="card"><div style="font-weight:700;margin-bottom:4px">3 · No fim: o que saiu</div>
+        <div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Só preencha quando terminar. Nada é calculado automático.</div>
+        <div class="field"><label>Total que saiu (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 30" value="${_esc(c.total||'')}" onchange="cozAbertoSet('${c.id}','total',this.value)"></div>
+        <div class="row2"><div class="field" style="margin-bottom:0"><label>Fracionado em quantos pacotes</label><input type="text" inputmode="numeric" placeholder="Ex: 10" value="${_esc(c.pacotes||'')}" onchange="cozAbertoSet('${c.id}','pacotes',this.value)"></div>
+        <div class="field" style="margin-bottom:0"><label>Peso de cada pacote (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 2" value="${_esc(c.pesoPacote||'')}" onchange="cozAbertoSet('${c.id}','pesoPacote',this.value)"></div></div>
+        <button class="btn btn-primary btn-full" style="margin-top:12px;background:#C0392B;border-color:#C0392B" onclick="fecharCozimento('${c.id}')"><i class="fas fa-flag-checkered"></i> Fechar e gerar os QR dos pacotes</button>
+        <button class="btn btn-full" style="margin-top:8px" onclick="state.cozAberto=null;render()"><i class="fas fa-clock"></i> Salvar e continuar depois</button></div>`;
+      document.getElementById('content').innerHTML=html; return;
+    }
+    state.cozAberto=null;
+  }
+  // ===== HOME: iniciar + em andamento + recentes =====
+  const e=state.cozEdit||{lotes:[]};
+  html+=`<div class="card"><div style="font-weight:700;margin-bottom:8px">Iniciar o cozimento de hoje</div>
+    <div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Bipe as caixas que vão pro cozimento. O registro fica <b>aberto</b> — você adiciona as temperaturas durante o dia e só fecha no fim.</div>
+    <button class="btn btn-primary btn-full" onclick="cozLerQR()"><i class="fas fa-qrcode"></i> Ler QR da caixa</button>`;
+  const rec=_carnesCruaRecentes().filter(r=>!(e.lotes||[]).some(l=>l.id===r.id));
+  if(rec.length){ html+=`<div style="font-size:11px;color:var(--text-2);margin:8px 0 4px">Ou escolha da lista:</div><div style="display:flex;flex-direction:column;gap:5px">`+rec.slice(0,12).map(r=>`<button class="btn btn-sm" style="justify-content:flex-start" onclick="cozAddLote('${r.id}')"><i class="fas fa-plus" style="color:#2e7d32"></i> ${_esc(r.produto)} <span style="color:var(--text-3);font-size:10px;margin-left:auto">${fmtD(r.data)}${r.lote?(' · '+_esc(r.lote)):''}</span></button>`).join('')+`</div>`; }
+  if(e.lotes&&e.lotes.length){ html+=`<div style="margin-top:10px;font-size:11px;font-weight:700;color:#2e7d32">Caixas selecionadas:</div>`;
+    html+=e.lotes.map(l=>`<div class="custom-entry" style="background:#eef7ee"><span class="ce-name">${_esc(l.produto)}</span><span class="ce-detail">${l.lote?('lote '+_esc(l.lote)):fmtD(l.data)}</span><button onclick="cozRemLote('${l.id}')">×</button></div>`).join('');
+    html+=`<div class="field" style="margin-top:10px"><label>Produto (carne cozida) — opcional agora</label><input type="text" placeholder="Ex: Peito de frango cozido" value="${_esc(e.produto||'')}" oninput="setCoz('produto',this.value)"></div>`;
+    html+=`<div class="field"><label>Data</label><input type="date" value="${e.data||state.today.date}" oninput="setCoz('data',this.value)"></div>`;
+    html+=`<button class="btn btn-primary btn-full" style="margin-top:10px;background:#C0392B;border-color:#C0392B" onclick="iniciarCozimento()"><i class="fas fa-play"></i> Iniciar cozimento (abre o registro)</button>`;
+  }
+  html+=`</div>`;
+  // em andamento
+  const abertos=(state.db.carnesCozidas||[]).filter(c=>c.status==='aberto').reverse();
+  if(abertos.length){ html+=`<div style="font-weight:700;margin:14px 4px 8px">Em andamento (${abertos.length})</div>`;
+    html+=abertos.map(c=>`<button class="pkt-section" style="display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:1.5px solid #C0392B;background:#fff6f4;margin-bottom:7px;cursor:pointer;padding:11px 12px" onclick="abrirCozimento('${c.id}')">
+      <div style="width:34px;height:34px;border-radius:9px;background:#C0392B;display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto"><i class="fas fa-fire-burner"></i></div>
+      <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13px">${_esc(c.produto)}</div><div style="font-size:11px;color:var(--text-2)">${fmtD(c.data)} · ${(c.temps||[]).filter(t=>t.t).length} temp · ${(c.lotesCruaInfo||[]).length} caixa(s)</div></div>
+      <span style="font-size:9px;font-weight:800;color:#C0392B;background:#C0392B14;border:1px solid #C0392B;padding:3px 8px;border-radius:10px">CONTINUAR</span></button>`).join(''); }
+  // recentes (fechados)
+  const hist=(state.db.carnesCozidas||[]).filter(c=>c.status!=='aberto').reverse().slice(0,10);
   html+=`<div style="font-weight:700;margin:14px 4px 8px">Cozimentos recentes</div>`;
-  if(!hist.length) html+=`<div class="empty"><i class="fas fa-fire-burner"></i><p>Nenhum ainda.</p></div>`;
+  if(!hist.length) html+=`<div class="empty"><i class="fas fa-fire-burner"></i><p>Nenhum fechado ainda.</p></div>`;
   else html+=hist.map(c=>`<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${_esc(c.produto)}</b><div style="font-size:11px;color:var(--text-2)">${fmtD(c.data)} · ${_cozResumo(c)} · temp ${(c.temps||[]).map(t=>t.t+'°').join(', ')||'—'}</div></div><div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('carnesCozidas','${c.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delCozida('${c.id}')"><i class="fas fa-trash-alt"></i></button></div></div>
     <button class="btn btn-sm" style="margin-top:7px" onclick="imprimirEtiquetasPacotes('${c.id}')"><i class="fas fa-print"></i> Imprimir etiquetas</button></div>`).join('');
   document.getElementById('content').innerHTML=html;
