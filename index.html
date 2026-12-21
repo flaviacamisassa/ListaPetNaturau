@@ -641,6 +641,7 @@ function render() {
   if (state.page==='aguamicro') return renderAguaMicro();
   if (state.page==='aguacaixa') return renderAguaCaixa();
   if (state.page==='cozimento') return renderCozimento();
+  if (state.page==='registros') return renderRegistrosAuditaveis();
   if (state.role!=='fiscal' && (!getResp() || state.page==='identificacao')) return renderIdentificacao();
   if (state.role!=='fiscal' && state.page==='planos') return renderPlanos();
   if (state.role!=='fiscal' && state.page==='plano_novo') return renderPlanoForm();
@@ -3751,7 +3752,7 @@ function renderRecebimento(){
   else { html+=recs.map(r=>{ const dc=r.decisao?_decCor[r.decisao]:'#8a95a1'; const dl=r.decisao?_decLbl[r.decisao]:(r.tipo==='emb'?'EMB':'MP');
     return `<div class="pkt-section">
       <div style="display:flex;justify-content:space-between;align-items:flex-start"><div class="pkt-name" style="margin:0">${r.produto} <span class="badge" style="font-size:9px;background:${dc}1f;color:${dc}">${dl}</span></div>
-      <button class="btn btn-icon btn-sm btn-danger" onclick="delReceb('${r.id}')"><i class="fas fa-trash-alt"></i></button></div>
+      <div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('recebimentos','${r.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delReceb('${r.id}')"><i class="fas fa-trash-alt"></i></button></div></div>
       <div style="font-size:12px;color:var(--text-2);margin-top:4px">${r.fornecedor||''}${r.fornecedor?' · ':''}Lote ${r.lote||'—'}${r.nf?(' · NF '+r.nf):''}${r.temp?(' · '+r.temp+'°C'):''}<br>Receb. ${(r.data||'').split('-').reverse().join('/')}${r.validade?(' · Val. '+(r.validade.split('-').reverse().join('/'))):''}${r.saldo?(' · '+r.saldo+(r.tipo==='emb'?' un':' kg')):''}${r.motivo?('<br><span style="color:'+dc+'">NC: '+r.motivo+'</span>'):''}${r.acao?(' · Ação: '+r.acao):''}${r.responsavel?('<br>por '+r.responsavel):''}</div>
       ${/carne|pescado/.test(r.tipoProduto||'')?`<button class="btn btn-sm" style="margin-top:8px" onclick="etiquetaCrua('${r.id}')"><i class="fas fa-qrcode"></i> Etiqueta QR da caixa</button>`:''}
     </div>`; }).join(''); }
@@ -4411,7 +4412,111 @@ function salvarAguaReg(tipo){
 }
 function delAguaReg(id){ if(!confirm('Apagar?')) return; state.db.aguaReg=(state.db.aguaReg||[]).filter(r=>r.id!==id); saveData(); render(); }
 function _aguaRegHist(tipo){ const regs=_aguaRegs(tipo); if(!regs.length) return `<div class="empty"><i class="fas fa-droplet"></i><p>Nenhum registro.</p></div>`;
-  return regs.map(r=>`<div class="pkt-section" style="padding:10px 13px"><div style="display:flex;justify-content:space-between"><b style="font-size:13px">${r.data?fmtD(r.data):('agendada '+fmtD(r.agendada))}</b><button class="btn btn-icon btn-sm btn-danger" onclick="delAguaReg('${r.id}')"><i class="fas fa-trash-alt"></i></button></div><div style="font-size:11px;color:var(--text-2)">${r.resultado?(r.resultado+' · '):''}${r.executor?(r.executor+' · '):''}${r.anexo?'<span style="color:#2e7d32"><i class="fas fa-paperclip"></i> anexo</span> · ':''}${r.obs||''}</div></div>`).join(''); }
+  return regs.map(r=>`<div class="pkt-section" style="padding:10px 13px"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b style="font-size:13px;flex:1;cursor:pointer" onclick="verAguaReg('${r.id}')">${r.data?fmtD(r.data):('agendada '+fmtD(r.agendada))}</b><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verAguaReg('${r.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delAguaReg('${r.id}')"><i class="fas fa-trash-alt"></i></button></div><div style="font-size:11px;color:var(--text-2);cursor:pointer" onclick="verAguaReg('${r.id}')">${r.resultado?(r.resultado+' · '):''}${r.executor?(r.executor+' · '):''}${r.anexo?'<span style="color:#2e7d32"><i class="fas fa-paperclip"></i> anexo</span> · ':''}${r.obs||''}<span style="color:var(--brand,#F68F4A);font-weight:600"> · ver detalhes</span></div></div>`).join(''); }
+function verAguaReg(id){ const r=(state.db.aguaReg||[]).find(x=>x.id===id); if(!r) return;
+  const L={periodo:'Período',data:'Data',agendada:'Agendada para',cloro:'Cloro',coliformes:'Coliformes totais',ecoli:'Escherichia coli',turbidez:'Turbidez',cor:'Cor',fluoreto:'Fluoreto',consumo:'Consumo (m³)',resultado:'Potabilidade / resultado',executor:'Empresa / executor',obs:'Observações',responsavel:'Registrado por',savedAt:'Salvo em'};
+  const order=['periodo','data','agendada','cloro','coliformes','ecoli','turbidez','cor','fluoreto','consumo','resultado','executor','obs','responsavel','savedAt'];
+  let rows='';
+  order.forEach(k=>{ let v=r[k]; if(v===undefined||v===null||(''+v).trim()==='') return; if(k==='data'||k==='agendada') v=fmtD(v); rows+=`<tr><td style="padding:6px 8px;border:1px solid var(--border);font-weight:600;white-space:nowrap;vertical-align:top">${L[k]||k}</td><td style="padding:6px 8px;border:1px solid var(--border)">${_esc(v)}</td></tr>`; });
+  if(!rows) rows=`<tr><td style="padding:6px 8px;border:1px solid var(--border);color:var(--text-3)">Sem dados preenchidos além da data.</td></tr>`;
+  let anexo;
+  if(r.anexo){ const isPdf=/^data:application\/pdf/.test(r.anexo);
+    anexo = isPdf
+      ? `<a href="${r.anexo}" target="_blank" class="btn btn-full" style="margin-top:12px;background:#16a085;color:#fff;border-color:#16a085"><i class="fas fa-file-pdf"></i> Abrir conta anexada (PDF)</a>`
+      : `<div style="margin-top:12px"><div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-2);margin-bottom:5px">Conta anexada</div><a href="${r.anexo}" target="_blank"><img src="${r.anexo}" style="max-width:100%;border:1px solid var(--border);border-radius:8px;display:block"></a><div style="font-size:10px;color:var(--text-3);margin-top:3px">Toque na imagem para abrir em tamanho grande.</div></div>`;
+  } else { anexo=`<div style="font-size:11px;color:var(--text-3);margin-top:12px">Nenhum anexo foi guardado neste registro.</div>`; }
+  openModal(`<div class="modal-title">Conta registrada — ${r.data?fmtD(r.data):fmtD(r.agendada)} <button class="btn btn-sm" onclick="closeModal()">✕</button></div><table style="width:100%;border-collapse:collapse;font-size:13px">${rows}</table>${anexo}`);
+}
+/* ============================================================
+   AUDITABILIDADE — detalhe completo de qualquer registro + central
+   ============================================================ */
+const _REGLBL={
+  periodo:'Período',data:'Data',agendada:'Agendada para',obs:'Observações',
+  produto:'Produto',tipoProduto:'Tipo de produto',marca:'Marca',fornecedor:'Fornecedor',lote:'Lote',nf:'Nota fiscal',validade:'Validade',saldo:'Saldo',decisao:'Decisão',tipoMP:'Tipo',peso:'Peso',temp:'Temperatura (°C)',tempDecisao:'Decisão (Tabela 2)',tempMsg:'Faixa de temperatura',motivo:'Não conformidade',acao:'Ação corretiva',acaoCumprida:'Ação cumprida',sif:'SIF / registro',rastreabilidade:'Rastreabilidade',condGeral:'Condição geral',quantidade:'Quantidade',volumes:'Volumes',
+  equipamento:'Equipamento',tipo:'Tipo',oQueFoiFeito:'O que foi feito',proxRevisao:'Próxima revisão',liberacao:'Liberado (funcionando)',
+  local:'Local',tipoPraga:'Tipo de praga',estado:'Estado',recorrente:'Recorrente',ralos:'Ralos protegidos',origem:'Origem / atrativo',prevencao:'Prevenção / correção',
+  numIsca:'Nº da isca',qtdVeneno:'Qtd. de veneno',presenca:'Praga na isca',
+  colaborador:'Colaborador',tema:'Tema / conteúdo',carga:'Carga horária',instrutor:'Instrutor',
+  freqMeses:'Frequência (meses)',ultima:'Última calibração',proxima:'Próxima',resultado:'Resultado / laudo',
+  material:'Material',unidade:'Unidade',coletor:'Coletor / destino',
+  liberado:'Liberado?',total:'Total que saiu (kg)',pacotes:'Pacotes',pesoPacote:'Peso por pacote (kg)',
+  cloro:'Cloro',coliformes:'Coliformes totais',ecoli:'Escherichia coli',turbidez:'Turbidez',cor:'Cor',fluoreto:'Fluoreto',consumo:'Consumo (m³)',ph:'pH',medidaCorretiva:'Medida corretiva',executor:'Empresa / executor',
+  anexo:'Anexo',foto:'Foto',certificado:'Certificado',comprovante:'Comprovante',docFoto:'Documento',laudo:'Laudo'
+};
+const _REG_ANEXO_KEYS=['anexo','foto','certificado','comprovante','docFoto','laudo'];
+function _isDataURL(v){ return typeof v==='string' && v.indexOf('data:')===0; }
+function _anexoHTML(v,label){ if(!_isDataURL(v)) return ''; const pdf=/^data:application\/pdf/.test(v);
+  return pdf?`<a href="${v}" target="_blank" class="btn btn-sm" style="margin:4px 6px 0 0;background:#16a085;color:#fff;border-color:#16a085"><i class="fas fa-file-pdf"></i> ${label||'Abrir PDF'}</a>`
+            :`<a href="${v}" target="_blank" style="display:inline-block;margin:4px 6px 0 0"><img src="${v}" style="height:76px;border-radius:7px;border:1px solid var(--border)"></a>`;
+}
+function _regTemAnexo(r){ if(!r) return false; if((r.fotos||[]).length) return true; if((r.anexos||[]).length) return true; return _REG_ANEXO_KEYS.some(k=>r[k]); }
+function verReg(store,id){
+  const arr=state.db[store]||[]; const r=arr.find(x=>x.id===id); if(!r){ toast('Registro não encontrado'); return; }
+  const titulos={recebimentos:'Recebimento',manutencao:'Manutenção',pragas:'Praga constatada',iscas:'Isca',treinamentos:'Treinamento',calibracoes:'Calibração',residuos:'Coleta de resíduo',carnesCozidas:'Cozimento',inspecaoPreOp:'Higienização fim do dia',conduta:'Conduta do colaborador',higienePessoal:'Higiene / conduta do dia',produtosLimpeza:'Produto de limpeza',prestadores:'Prestador',fornecedores:'Fornecedor',agua:'Água — cloro/pH'};
+  const dt=r.data||r.ultima||r.agendada||'';
+  let head=`<div style="background:#f4f8ef;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12px">
+    <div><b>Registrado por:</b> ${_esc(r.responsavel||r.criadoPor||'—')}</div>
+    <div><b>Data do registro:</b> ${dt?fmtD(dt):'—'}</div>
+    <div><b>Salvo em (horário):</b> ${_esc(r.savedAt||r.criadoEm||'—')}</div></div>`;
+  const skip={id:1,responsavel:1,savedAt:1,criadoPor:1,criadoEm:1,data:1,tipo:1,itens:1,itensObs:1,naoConformidades:1,presentes:1,conforme:1,temps:1,tempCoz:1,lotesCruaInfo:1,lotesCruaIds:1,fotos:1,anexos:1,veicCheck:1,docCheck:1,prodCheck:1,servicos:1};
+  _REG_ANEXO_KEYS.forEach(k=>skip[k]=1);
+  let rows='';
+  Object.keys(r).forEach(k=>{ if(skip[k]) return; let v=r[k]; if(v==null||v==='') return; if(typeof v==='object') return;
+    if(['validade','proxima','ultima','proxRevisao','agendada'].indexOf(k)>=0) v=fmtD(v);
+    if(k==='decisao') v=({aceito:'Aceito',aceito_acao:'Aceito com ação',recusado:'Recusado'})[v]||v;
+    rows+=`<tr><td style="padding:5px 8px;border:1px solid var(--border);font-weight:600;white-space:nowrap;vertical-align:top">${_REGLBL[k]||k}</td><td style="padding:5px 8px;border:1px solid var(--border)">${_esc(v)}</td></tr>`; });
+  let body=rows?`<table style="width:100%;border-collapse:collapse;font-size:13px">${rows}</table>`:'';
+  if(store==='conduta'){ body+=`<div style="font-weight:700;margin:12px 0 5px">Itens verificados</div>`+(typeof CONDUTA_ITENS!=='undefined'?CONDUTA_ITENS:[]).map((it,i)=>{ const s=(r.itens||{})[i]; if(!s) return ''; const cor=s==='C'?'#2e7d32':(s==='NC'?'#C0392B':'#888'); const nome=({C:'Conforme',NC:'Não conforme',NA:'N/A'})[s]||s; const ob=(r.itensObs||{})[i]; return `<div style="font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">${i+1}. ${_esc(it)} — <b style="color:${cor}">${nome}</b>${ob?`<div style="font-size:11px;color:var(--text-2)">↳ ${_esc(ob)}</div>`:''}</div>`; }).join(''); }
+  if(store==='inspecaoPreOp'){ body+=`<div style="font-weight:700;margin:12px 0 5px">Itens conferidos</div>`+(typeof PREOP_ITENS!=='undefined'?PREOP_ITENS:[]).map((q,i)=>{ const s=(r.itens||{})[i]; const cor=s==='sim'?'#2e7d32':'#C0392B'; return `<div style="font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">${i+1}. ${_esc(q)} — <b style="color:${cor}">${s==='sim'?'Sim':'NÃO'}</b></div>`; }).join('')+`<div style="margin-top:6px;font-size:12px"><b>Liberado:</b> ${r.liberado?'Sim':'NÃO'}</div>`; }
+  if(store==='higienePessoal'){ body+=`<div style="font-weight:700;margin:12px 0 5px">Presentes</div><div style="font-size:12px">${(r.presentes||[]).map(_esc).join(', ')||'—'}</div>`; const ncs=r.naoConformidades||[]; body+=`<div style="font-weight:700;margin:12px 0 5px">Não conformidades (${ncs.length})</div>`+(ncs.length?ncs.map(n=>`<div style="font-size:12px;color:#C0392B;padding:2px 0">${_esc(n.colaborador)}: ${_esc(n.item)}${n.obs?(' — '+_esc(n.obs)):''}</div>`).join(''):`<div style="font-size:12px;color:#2e7d32">Tudo conforme</div>`); }
+  if(store==='carnesCozidas'){ const temps=(r.temps||[]).map(t=>t.t+'°C'+(t.m?(' ('+t.m+')'):'')).join(' · ')||(r.tempCoz?r.tempCoz+'°C':''); body+=`<div style="font-weight:700;margin:12px 0 5px">Monitoramento de temperatura</div><div style="font-size:12px">${temps||'—'}</div>`; const lc=r.lotesCruaInfo||[]; if(lc.length){ body+=`<div style="font-weight:700;margin:12px 0 5px">Carne crua de origem</div>`+lc.map(l=>`<div style="font-size:12px">${_esc(l.produto)}${l.lote?(' · lote '+_esc(l.lote)):''}${l.fornecedor?(' · '+_esc(l.fornecedor)):''}</div>`).join(''); } }
+  if(store==='recebimentos'){ const chk=(obj,lbl)=>{ const o=r[obj]||{}; const ks=Object.keys(o); if(!ks.length) return ''; const nao=ks.filter(k=>o[k]==='nao').length; return `<div style="font-size:12px;margin-top:3px"><b>${lbl}:</b> ${ks.length} item(ns)${nao?(' · <span style="color:#C0392B">'+nao+' Não</span>'):' · todos OK'}</div>`; }; const cc=chk('veicCheck','Veículo')+chk('docCheck','Documentos')+chk('prodCheck','Produto'); if(cc) body+=`<div style="font-weight:700;margin:12px 0 5px">Conferências</div>`+cc; }
+  let anexos='';
+  _REG_ANEXO_KEYS.forEach(k=>{ if(r[k]) anexos+=_anexoHTML(r[k], _REGLBL[k]||'Abrir'); });
+  (r.fotos||[]).forEach(f=>{ anexos+=_anexoHTML(f,'Foto'); });
+  (r.anexos||[]).forEach(a=>{ if(a&&a.d) anexos+=_anexoHTML(a.d, a.n||'Anexo'); });
+  body+= anexos?`<div style="font-weight:700;margin:12px 0 5px">Documentos / fotos</div><div>${anexos}</div>`:`<div style="font-size:11px;color:var(--text-3);margin-top:10px">Sem documento ou foto anexada neste registro.</div>`;
+  openModal(`<div class="modal-title">${titulos[store]||'Registro'}${dt?(' — '+fmtD(dt)):''} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>${head}${body}`);
+}
+const AUDIT_STORES=[
+  {store:'recebimentos',tipo:'Recebimento',ic:'fa-truck-ramp-box',cor:'#2e7d32',resumo:r=>`${r.produto||''} · ${({aceito:'Aceito',aceito_acao:'Aceito c/ação',recusado:'Recusado'})[r.decisao]||''}`},
+  {store:'carnesCozidas',tipo:'Cozimento de carne',ic:'fa-fire-burner',cor:'#C0392B',resumo:r=>`${r.produto||''} · ${_cozResumo(r)}`},
+  {store:'inspecaoPreOp',tipo:'Higienização fim do dia',ic:'fa-broom',cor:'#1b7a3c',resumo:r=>r.liberado?'Liberado':'Com pendência'},
+  {store:'higienePessoal',tipo:'Higiene/conduta diária',ic:'fa-user-check',cor:'#6BA23C',resumo:r=>`${(r.presentes||[]).length} pessoa(s) · ${r.conforme?'tudo conforme':((r.naoConformidades||[]).length+' NC')}`},
+  {store:'conduta',tipo:'Conduta (mensal)',ic:'fa-clipboard-user',cor:'#8e44ad',resumo:r=>{ const it=r.itens||{}; const nc=Object.keys(it).filter(k=>it[k]==='NC').length; return nc?(nc+' não conformidade(s)'):'tudo conforme'; }},
+  {store:'aguaReg',tipo:'Água — conta/análise',ic:'fa-droplet',cor:'#16a085',ver:'agua',resumo:r=>`${(AGUA_INFO[r.tipo]||{}).lbl||r.tipo||''} · ${r.resultado||''}`},
+  {store:'agua',tipo:'Água — cloro/pH',ic:'fa-vial',cor:'#2980b9',resumo:r=>`Cloro ${r.cloro||'—'} · pH ${r.ph||'—'}`},
+  {store:'calibracoes',tipo:'Calibração',ic:'fa-ruler-combined',cor:'#607d8b',dkey:'ultima',resumo:r=>`${r.equipamento||''} · ${r.resultado||''}`},
+  {store:'manutencao',tipo:'Manutenção',ic:'fa-screwdriver-wrench',cor:'#607d8b',resumo:r=>`${r.equipamento||''} · ${r.oQueFoiFeito||''}`},
+  {store:'treinamentos',tipo:'Treinamento',ic:'fa-chalkboard-user',cor:'#00897b',resumo:r=>`${r.colaborador||''} · ${r.tema||''}`},
+  {store:'pragas',tipo:'Praga',ic:'fa-bug',cor:'#795548',resumo:r=>`${r.tipoPraga||''} · ${r.local||''}`},
+  {store:'iscas',tipo:'Isca',ic:'fa-bone',cor:'#795548',resumo:r=>`Isca ${r.numIsca||''} · praga: ${r.presenca||'—'}`},
+  {store:'residuos',tipo:'Resíduo / papelão',ic:'fa-recycle',cor:'#6d4c41',resumo:r=>`${r.material||''} · ${r.quantidade||''} ${r.unidade||''}`}
+];
+function _auditItems(){ const out=[]; AUDIT_STORES.forEach(cfg=>{ (state.db[cfg.store]||[]).forEach(r=>{ const d=r[cfg.dkey||'data']||r.data||r.ultima||r.agendada||''; out.push({cfg,r,d,ts:r.savedAt||r.criadoEm||''}); }); }); out.sort((a,b)=>(b.d||'').localeCompare(a.d||'')||(b.ts||'').localeCompare(a.ts||'')); return out; }
+function renderRegistrosAuditaveis(){
+  if(state.auditMes===undefined) state.auditMes='';
+  if(state.auditTipo===undefined) state.auditTipo='';
+  const all=_auditItems(); let items=all;
+  if(state.auditMes) items=items.filter(x=>(x.d||'').slice(0,7)===state.auditMes);
+  if(state.auditTipo) items=items.filter(x=>x.cfg.store===state.auditTipo);
+  let html=_voltar()+_regHeader('Registros auditáveis','BPF · Auditoria','Toque para ver tudo','#2e7d32',null);
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Cada registro abre completo: dados, documento/foto, <b>quem registrou</b> e <b>horário</b>. Para a conferência mensal do MAPA, gere o PDF no fim da página.</div>`;
+  const meses=[...new Set(all.map(x=>(x.d||'').slice(0,7)).filter(Boolean))].sort().reverse();
+  html+=`<div class="row2" style="margin-bottom:8px"><div class="field" style="margin-bottom:0"><label>Mês</label><select onchange="state.auditMes=this.value;render()"><option value="">Todos os meses</option>${meses.map(m=>`<option value="${m}"${state.auditMes===m?' selected':''}>${_mesLabel(m)}</option>`).join('')}</select></div>
+    <div class="field" style="margin-bottom:0"><label>Tipo</label><select onchange="state.auditTipo=this.value;render()"><option value="">Todos os tipos</option>${AUDIT_STORES.map(c=>`<option value="${c.store}"${state.auditTipo===c.store?' selected':''}>${c.tipo}</option>`).join('')}</select></div></div>`;
+  html+=`<div style="font-size:11px;color:var(--text-3);margin-bottom:8px">${items.length} registro(s)${(state.auditMes||state.auditTipo)?(' · '+all.length+' no total'):''}</div>`;
+  if(!items.length) html+=`<div class="empty"><i class="fas fa-folder-open"></i><p>Nenhum registro neste filtro.</p></div>`;
+  html+=items.slice(0,300).map(x=>{ const r=x.r,c=x.cfg; const anexo=_regTemAnexo(r); const call=c.ver==='agua'?`verAguaReg('${r.id}')`:`verReg('${c.store}','${r.id}')`;
+    return `<button class="pkt-section" style="display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:7px;cursor:pointer;padding:11px 12px" onclick="${call}">
+      <div style="width:36px;height:36px;border-radius:9px;background:${c.cor};display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto"><i class="fas ${c.ic}"></i></div>
+      <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13px">${c.tipo}${anexo?' <i class="fas fa-paperclip" style="color:#2e7d32;font-size:10px"></i>':''}</div>
+        <div style="font-size:11px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_esc(c.resumo(r))}</div>
+        <div style="font-size:10px;color:var(--text-3)">${x.d?fmtD(x.d):'—'} · ${_esc(r.responsavel||'—')}${x.ts?(' · '+_esc(x.ts)):''}</div></div>
+      <i class="fas fa-eye" style="color:var(--text-3);flex:0 0 auto"></i></button>`; }).join('');
+  html+=`<button class="gen-btn" style="border-radius:10px;width:100%;margin-top:12px" onclick="navigate('relmensal')"><i class="fas fa-file-pdf"></i> Gerar relatório mensal (MAPA)</button>`;
+  document.getElementById('content').innerHTML=html;
+}
 async function lerContaCopasaIA(){
   const url=getAICfg(); if(!url){ toast('⚠️ Configure a IA primeiro (Recebimento → Configurar IA)'); return; }
   const e=state.aguaRegEdit||{}; if(!e.anexo){ toast('⚠️ Anexe a conta da COPASA primeiro'); return; }
@@ -4561,7 +4666,7 @@ function renderManutencao(){
     <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="saveManut()"><i class="fas fa-save"></i> Salvar</button></div>`;
   const recs=[...(state.db.manutencao||[])].reverse();
   html+=`<div style="font-weight:700;margin:14px 4px 8px">Registros (${(state.db.manutencao||[]).length})</div>`;
-  html+=recs.length?recs.map(r=>`<div class="pkt-section"><div style="display:flex;justify-content:space-between"><div class="pkt-name" style="margin:0">${r.equipamento} <span class="badge badge-gray" style="font-size:9px">${r.tipo||''}</span></div><button class="btn btn-icon btn-sm btn-danger" onclick="delManut('${r.id}')"><i class="fas fa-trash-alt"></i></button></div><div style="font-size:12px;color:var(--text-2);margin-top:4px">${(r.data||'').split('-').reverse().join('/')} · ${_esc(r.oQueFoiFeito)||''}${r.liberacao?(' · Liberado: '+r.liberacao):''}</div></div>`).join(''):`<div class="empty"><i class="fas fa-screwdriver-wrench"></i><p>Nenhum registro.</p></div>`;
+  html+=recs.length?recs.map(r=>`<div class="pkt-section"><div style="display:flex;justify-content:space-between"><div class="pkt-name" style="margin:0">${r.equipamento} <span class="badge badge-gray" style="font-size:9px">${r.tipo||''}</span></div><div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('manutencao','${r.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delManut('${r.id}')"><i class="fas fa-trash-alt"></i></button></div></div><div style="font-size:12px;color:var(--text-2);margin-top:4px">${(r.data||'').split('-').reverse().join('/')} · ${_esc(r.oQueFoiFeito)||''}${r.liberacao?(' · Liberado: '+r.liberacao):''}</div></div>`).join(''):`<div class="empty"><i class="fas fa-screwdriver-wrench"></i><p>Nenhum registro.</p></div>`;
   document.getElementById('content').innerHTML=html;
 }
 
@@ -4593,7 +4698,7 @@ function renderPragas(){
   html+=`<div class="field" style="margin-top:8px"><label>Observações</label><input type="text" placeholder="Opcional" value="${pv('obs')}" oninput="setPraga('obs',this.value)"></div>
     <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="savePraga()"><i class="fas fa-save"></i> Salvar praga</button></div>`;
   const pr=[...(state.db.pragas||[])].reverse();
-  if(pr.length) html+=pr.map(r=>`<div class="pkt-section"><div style="display:flex;justify-content:space-between"><div style="font-weight:600;font-size:13px">${r.tipoPraga||'—'} <span class="badge badge-gray" style="font-size:9px">${r.estado||''}</span></div><button class="btn btn-icon btn-sm btn-danger" onclick="delPraga('${r.id}')"><i class="fas fa-trash-alt"></i></button></div><div style="font-size:12px;color:var(--text-2)">${(r.data||'').split('-').reverse().join('/')} · ${_esc(r.local)} · qtd ${_esc(r.quantidade)||'—'}</div></div>`).join('');
+  if(pr.length) html+=pr.map(r=>`<div class="pkt-section"><div style="display:flex;justify-content:space-between"><div style="font-weight:600;font-size:13px">${r.tipoPraga||'—'} <span class="badge badge-gray" style="font-size:9px">${r.estado||''}</span></div><div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('pragas','${r.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delPraga('${r.id}')"><i class="fas fa-trash-alt"></i></button></div></div><div style="font-size:12px;color:var(--text-2)">${(r.data||'').split('-').reverse().join('/')} · ${_esc(r.local)} · qtd ${_esc(r.quantidade)||'—'}</div></div>`).join('');
   html+=`<div class="card" style="margin-top:14px"><div class="card-header"><span class="card-title">Avaliação das iscas</span></div>
     <div class="row2"><div class="field" style="margin-bottom:0"><label>Data</label><input type="date" value="${i.data||state.today.date}" oninput="setIsca('data',this.value)"></div>
       <div class="field" style="margin-bottom:0"><label>Nº da isca</label><input type="text" inputmode="numeric" placeholder="Ex: 01" value="${iv('numIsca')}" oninput="setIsca('numIsca',this.value)"></div></div>
@@ -4602,7 +4707,7 @@ function renderPragas(){
   html+=`<div class="field" style="margin-top:8px"><label>Observações</label><input type="text" placeholder="Opcional" value="${iv('obs')}" oninput="setIsca('obs',this.value)"></div>
     <button class="btn btn-primary btn-full" style="margin-top:10px" onclick="saveIsca()"><i class="fas fa-save"></i> Salvar isca</button></div>`;
   const il=[...(state.db.iscas||[])].reverse();
-  if(il.length) html+=il.map(r=>`<div class="pkt-section"><div style="display:flex;justify-content:space-between"><div style="font-weight:600;font-size:13px">Isca ${r.numIsca||'—'}</div><button class="btn btn-icon btn-sm btn-danger" onclick="delIsca('${r.id}')"><i class="fas fa-trash-alt"></i></button></div><div style="font-size:12px;color:var(--text-2)">${(r.data||'').split('-').reverse().join('/')} · veneno ${_esc(r.qtdVeneno)||'—'} · praga: ${r.presenca||'—'}</div></div>`).join('');
+  if(il.length) html+=il.map(r=>`<div class="pkt-section"><div style="display:flex;justify-content:space-between"><div style="font-weight:600;font-size:13px">Isca ${r.numIsca||'—'}</div><div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('iscas','${r.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delIsca('${r.id}')"><i class="fas fa-trash-alt"></i></button></div></div><div style="font-size:12px;color:var(--text-2)">${(r.data||'').split('-').reverse().join('/')} · veneno ${_esc(r.qtdVeneno)||'—'} · praga: ${r.presenca||'—'}</div></div>`).join('');
   document.getElementById('content').innerHTML=html;
 }
 
@@ -4635,7 +4740,7 @@ function renderTreinamentos(){
   html+=`<div style="font-weight:700;margin:14px 4px 8px">Treinamentos (${regs.length})</div>`;
   if(!regs.length) html+=`<div class="empty"><i class="fas fa-chalkboard-user"></i><p>Nenhum treinamento. Lembre: faltam os registros de 2025 citados pelo MAPA.</p></div>`;
   else html+=regs.map(r=>{ const tl=(TREIN_TIPOS.find(t=>t[0]===r.tipo)||['','—'])[1]; const vc=_treinVenc(r);
-    return `<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${r.colaborador}</b> <span class="badge badge-gray" style="font-size:9px">${tl}</span></div><button class="btn btn-icon btn-sm btn-danger" onclick="delTrein('${r.id}')"><i class="fas fa-trash-alt"></i></button></div>
+    return `<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${r.colaborador}</b> <span class="badge badge-gray" style="font-size:9px">${tl}</span></div><div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('treinamentos','${r.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delTrein('${r.id}')"><i class="fas fa-trash-alt"></i></button></div></div>
       <div style="font-size:11px;color:var(--text-2);margin-top:3px">${fmtD(r.data)}${r.tema?(' · '+r.tema):''}${r.carga?(' · '+r.carga):''}${r.instrutor?(' · inst. '+r.instrutor):''}${r.foto?' · <span style="color:#2e7d32"><i class="fas fa-paperclip"></i></span>':''}</div>
       ${vc?`<div style="font-size:11px;margin-top:3px;color:${vc.k==='venc'?'#C0392B':(vc.k==='pend'?'#D9922B':'#2e7d32')}"><i class="fas fa-rotate"></i> ${vc.t}</div>`:''}</div>`; }).join('');
   document.getElementById('content').innerHTML=html;
@@ -4669,7 +4774,7 @@ function renderCalibracoes(){
   html+=`<div style="font-weight:700;margin:14px 4px 8px">Calibrações (${regs.length})</div>`;
   if(!regs.length) html+=`<div class="empty"><i class="fas fa-ruler-combined"></i><p>Nenhuma calibração registrada.</p></div>`;
   else html+=regs.map(r=>{ const vc=_calibVenc(r);
-    return `<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><b style="font-size:13px">${r.equipamento}</b><button class="btn btn-icon btn-sm btn-danger" onclick="delCalib('${r.id}')"><i class="fas fa-trash-alt"></i></button></div>
+    return `<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><b style="font-size:13px">${r.equipamento}</b><div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('calibracoes','${r.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delCalib('${r.id}')"><i class="fas fa-trash-alt"></i></button></div></div>
       <div style="font-size:11px;color:var(--text-2);margin-top:3px">Última ${fmtD(r.ultima)} · a cada ${r.freqMeses||'12'} meses${r.resultado?(' · '+r.resultado):''}${r.certificado?' · <span style="color:#2e7d32"><i class="fas fa-paperclip"></i></span>':''}</div>
       ${vc?`<div style="font-size:11px;margin-top:3px;color:${vc.k==='venc'?'#C0392B':(vc.k==='pend'?'#D9922B':'#2e7d32')}"><i class="fas fa-calendar"></i> ${vc.t}</div>`:''}</div>`; }).join('');
   document.getElementById('content').innerHTML=html;
@@ -4699,7 +4804,7 @@ function renderResiduos(){
   const regs=[...(state.db.residuos||[])].reverse();
   html+=`<div style="font-weight:700;margin:14px 4px 8px">Coletas (${regs.length})</div>`;
   if(!regs.length) html+=`<div class="empty"><i class="fas fa-recycle"></i><p>Nenhuma coleta registrada. O MAPA pediu para registrar a coleta de papelão (data, quantidade e quem retirou).</p></div>`;
-  else html+=regs.map(r=>`<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${r.material}</b> <span style="font-size:12px;color:var(--text-2)">${r.quantidade||''} ${r.unidade||''}</span></div><button class="btn btn-icon btn-sm btn-danger" onclick="delResiduo('${r.id}')"><i class="fas fa-trash-alt"></i></button></div><div style="font-size:11px;color:var(--text-2);margin-top:3px">${fmtD(r.data)}${r.coletor?(' · '+r.coletor):''}${r.comprovante?' · <span style="color:#2e7d32"><i class="fas fa-paperclip"></i></span>':''} · por ${r.responsavel||'—'}</div></div>`).join('');
+  else html+=regs.map(r=>`<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${r.material}</b> <span style="font-size:12px;color:var(--text-2)">${r.quantidade||''} ${r.unidade||''}</span></div><div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('residuos','${r.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delResiduo('${r.id}')"><i class="fas fa-trash-alt"></i></button></div></div><div style="font-size:11px;color:var(--text-2);margin-top:3px">${fmtD(r.data)}${r.coletor?(' · '+r.coletor):''}${r.comprovante?' · <span style="color:#2e7d32"><i class="fas fa-paperclip"></i></span>':''} · por ${r.responsavel||'—'}</div></div>`).join('');
   document.getElementById('content').innerHTML=html;
 }
 // ── INVENTÁRIO (Renata, toda sexta) — Gui recebe ──
@@ -5193,6 +5298,7 @@ function renderFlaviaMenu(){
   html+=_secHeader('Fiscalização','fa-clipboard-check','#37474F');
   html+=_menuCard('fiscalprev','fa-clipboard-check','Prévia da fiscalização (MAPA)','Termo de Fiscalização BPF','Ver como o fiscal vê','auto','#37474F',null);
   html+=_secHeader('Tratativas & auditoria','fa-list-check','#455a64');
+  html+=_menuCard('registros','fa-shield-halved','Registros auditáveis (ver tudo)','Todos os registros + evidências','Clicar e abrir','auto','#2e7d32',null);
   html+=_menuCard('planos','fa-clipboard-list','Planos de ação (5W2H)','Não conformidades','Tratativas','auto','#8e44ad',null);
   html+=_menuCard('auditoria','fa-list-check','Trilha de auditoria','Quem fez o quê, quando','Só leitura','auto','#455a64',null);
   html+=`<button class="pkt-section" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:1px solid var(--border);margin-bottom:8px;cursor:pointer;padding:12px 13px" onclick="baixarBackup()"><div style="width:44px;height:44px;border-radius:12px;background:#455a64;display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto;font-size:17px"><i class="fas fa-download"></i></div><div style="flex:1"><div style="font-weight:700;font-size:14px">Baixar backup dos dados</div><div style="font-size:10px;color:var(--text-3);margin-top:2px">Cópia .json datada p/ retenção</div></div><i class="fas fa-chevron-right" style="color:var(--text-3)"></i></button>`;
@@ -5417,9 +5523,30 @@ function gerarRelatorioMensalOficial(){
   sec('9 · Verificações da RT (por POP)');
   const vp=Object.keys(state.db.verifPop||{}).map(k=>({k,v:state.db.verifPop[k]})).filter(o=>inMes(o.v.data)).map(o=>{ const [which,wk]=o.k.split('|'); return [which, 'sem.'+(wk?wk.slice(8,10)+'/'+wk.slice(5,7):'—'), (({conforme:'Conforme',ressalva:'Ressalva',naoconforme:'Não conforme'})[o.v.resultado]||'—'), (o.v.obs||'').slice(0,30), o.v.verificador||'RT'];});
   tbl(['POP','Semana','Resultado','Obs','Verificador'], vp);
+  // Água — contas/análises (COPASA, microbiológica, caixa)
+  sec('10 · Água — contas e análises (POP4)');
+  tbl(['Data','Tipo','Resultado','Resp.'], (state.db.aguaReg||[]).filter(r=>inMes(r.data)).map(r=>[fmtD(r.data), ((AGUA_INFO[r.tipo]||{}).lbl||r.tipo||'—').slice(0,28), (r.resultado||'—'), r.responsavel||'—']));
+  // Calibrações
+  sec('11 · Calibrações de equipamentos (POP6)');
+  tbl(['Equipamento','Última','Freq(m)','Resultado','Cert.'], (state.db.calibracoes||[]).filter(c=>inMes(c.ultima)).map(c=>[(c.equipamento||'—').slice(0,20), fmtD(c.ultima), c.freqMeses||'12', (c.resultado||'—').slice(0,18), c.certificado?'Sim':'—']));
+  // Treinamentos
+  sec('12 · Treinamentos (POP3)');
+  tbl(['Data','Colaborador','Tema','Carga'], (state.db.treinamentos||[]).filter(t=>inMes(t.data)).map(t=>[fmtD(t.data), (t.colaborador||'—').slice(0,18), (t.tema||'—').slice(0,24), t.carga||'—']));
+  // Manutenção
+  sec('13 · Manutenção / quebras (POP6)');
+  tbl(['Data','Equipamento','Tipo','O que foi feito','Lib.'], (state.db.manutencao||[]).filter(m=>inMes(m.data)).map(m=>[fmtD(m.data), (m.equipamento||'—').slice(0,16), (m.tipo||'—'), (m.oQueFoiFeito||'—').slice(0,22), m.liberacao||'—']));
+  // Higiene/conduta diária
+  sec('14 · Higiene e conduta diária (POP3)');
+  tbl(['Data','Presentes','NC','Resp.'], (state.db.higienePessoal||[]).filter(h=>inMes(h.data)).map(h=>[fmtD(h.data), String((h.presentes||[]).length), String((h.naoConformidades||[]).length), h.responsavel||'—']));
+  // Conduta mensal
+  sec('15 · Conduta do colaborador — mensal (RE005/POP3)');
+  tbl(['Data','Não conformidades','Resp.'], (state.db.conduta||[]).filter(c=>inMes(c.data)).map(c=>{ const it=c.itens||{}; const nc=Object.keys(it).filter(k=>it[k]==='NC').length; return [fmtD(c.data), nc?String(nc):'0', c.responsavel||'—']; }));
+  // Iscas
+  sec('16 · Monitoramento de iscas (POP7)');
+  tbl(['Data','Isca','Veneno','Praga?'], (state.db.iscas||[]).filter(i=>inMes(i.data)).map(i=>[fmtD(i.data), i.numIsca||'—', i.qtdVeneno||'—', i.presenca||'—']));
   // Planos de ação abertos
-  sec('10 · Planos de ação em aberto');
-  tbl(['Origem','Status','Prazo'], (state.db.planosAcao||[]).filter(p=>p.status!=='concluido').map(p=>[(p.origem||p.oque||'—').slice(0,40),(p.status||'aberto'),fmtD(p.prazo)]));
+  sec('17 · Planos de ação em aberto');
+  tbl(['Origem','Status','Prazo'], (state.db.planosAcao||[]).filter(p=>p.status!=='concluido'&&p.status!=='Concluída').map(p=>[(p.origem||p.oque||'—').slice(0,40),(p.status||'aberto'),fmtD(p.quando||p.prazo)]));
   // Assinatura
   if(y>250){ doc.addPage(); y=16; head(); }
   y+=6; doc.setDrawColor(150); doc.line(L, y+12, L+70, y+12); doc.setFontSize(8); doc.setFont('helvetica','normal'); doc.text(RT_NOME, L, y+16); doc.text('Responsável Técnica · '+RT_CRMV, L, y+20);
@@ -5430,7 +5557,7 @@ function gerarRelatorioMensalOficial(){
 function renderRelatorioMensal(){
   if(!state.relMes) state.relMes=mesKey();
   let html=_voltar()+_regHeader('Relatório mensal oficial','POP9 / BPF','Imprimir e arquivar','#e2732b',null);
-  html+=`<div class="card"><div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Reúne tudo do mês num PDF: produções, recebimentos, higienização (com as não conformidades), inspeções, água, temperaturas, pragas, resíduos, verificações da RT e planos de ação. Ideal para <b>imprimir e arquivar na fábrica</b> (guardar ≥ 2 anos).</div>
+  html+=`<div class="card"><div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Reúne <b>tudo do mês</b> num PDF para a auditoria do MAPA: produções, recebimentos, higienização (com as não conformidades), inspeções, água (cloro/pH + contas e análises), temperaturas, pragas, iscas, resíduos, calibrações, treinamentos, manutenção, higiene e conduta da equipe, verificações da RT e planos de ação. Ideal para <b>imprimir e arquivar na fábrica</b> (guardar ≥ 2 anos).</div>
     <div class="field"><label>Mês de referência</label><input type="month" value="${state.relMes}" onchange="state.relMes=this.value;render()"></div>
     <button class="gen-btn" style="border-radius:10px;width:100%" onclick="gerarRelatorioMensalOficial()"><i class="fas fa-file-pdf"></i> Gerar PDF do mês</button>
     <div style="font-size:10px;color:var(--text-3);margin-top:8px"><i class="fas fa-circle-info"></i> O PDF é gerado no aparelho e baixado. Precisa de internet (para carregar o gerador de PDF).</div></div>`;
@@ -6512,7 +6639,8 @@ const BPF_HUB=[
 ];
 function renderBPF(){
   let html=_loginBar()+_regHeader('Todos os registros de BPF','Boas Práticas de Fabricação','Acesso completo','#2e7d32',null);
-  html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#fdf7ec;border-color:#D9922B;color:#9a6a12;font-weight:700" onclick="irPara('tarefas','renata')"><i class="fas fa-list-check"></i> Tarefas de hoje (o que está pendente)</button>`;
+  html+=`<button class="btn btn-full" style="margin-bottom:8px;background:#fdf7ec;border-color:#D9922B;color:#9a6a12;font-weight:700" onclick="irPara('tarefas','renata')"><i class="fas fa-list-check"></i> Tarefas de hoje (o que está pendente)</button>`;
+  html+=`<button class="btn btn-full" style="margin-bottom:12px;background:#eafaef;border-color:#2e7d32;color:#2e7d32;font-weight:700" onclick="navigate('registros')"><i class="fas fa-shield-halved"></i> Registros auditáveis (ver tudo + PDF do MAPA)</button>`;
   html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:6px">Tudo o que o MAPA pede, num lugar só. Toque para abrir o registro.</div>`;
   BPF_HUB.forEach(g=>{
     html+=_secHeader(g.sec, g.ic, g.cor);
@@ -6812,7 +6940,7 @@ function renderCozimento(){
   const hist=[...(state.db.carnesCozidas||[])].reverse().slice(0,10);
   html+=`<div style="font-weight:700;margin:14px 4px 8px">Cozimentos recentes</div>`;
   if(!hist.length) html+=`<div class="empty"><i class="fas fa-fire-burner"></i><p>Nenhum ainda.</p></div>`;
-  else html+=hist.map(c=>`<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${_esc(c.produto)}</b><div style="font-size:11px;color:var(--text-2)">${fmtD(c.data)} · ${_cozResumo(c)} · temp ${(c.temps||[]).map(t=>t.t+'°').join(', ')||'—'}</div></div><button class="btn btn-icon btn-sm btn-danger" onclick="delCozida('${c.id}')"><i class="fas fa-trash-alt"></i></button></div>
+  else html+=hist.map(c=>`<div class="pkt-section" style="padding:11px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px">${_esc(c.produto)}</b><div style="font-size:11px;color:var(--text-2)">${fmtD(c.data)} · ${_cozResumo(c)} · temp ${(c.temps||[]).map(t=>t.t+'°').join(', ')||'—'}</div></div><div style="display:flex;gap:4px"><button class="btn btn-icon btn-sm" title="Ver detalhes" onclick="verReg('carnesCozidas','${c.id}')"><i class="fas fa-eye"></i></button><button class="btn btn-icon btn-sm btn-danger" onclick="delCozida('${c.id}')"><i class="fas fa-trash-alt"></i></button></div></div>
     <button class="btn btn-sm" style="margin-top:7px" onclick="imprimirEtiquetasPacotes('${c.id}')"><i class="fas fa-print"></i> Imprimir etiquetas</button></div>`).join('');
   document.getElementById('content').innerHTML=html;
 }
