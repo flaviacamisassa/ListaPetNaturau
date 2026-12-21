@@ -3483,9 +3483,12 @@ const RECEB_TIPOS=[
   {k:'hortifruti',lbl:'Hortifrúti',ic:'fa-carrot',faixa:'ambiente'},
   {k:'seco',lbl:'Secos / grãos',ic:'fa-wheat-awn',faixa:'ambiente'},
   {k:'suplemento',lbl:'Suplemento / premix',ic:'fa-flask',faixa:'ambiente'},
+  {k:'acabado',lbl:'Produto acabado (fracionar)',ic:'fa-box-open',faixa:'ambiente'},
   {k:'embalagem',lbl:'Embalagem',ic:'fa-box',faixa:'ambiente'},
   {k:'limpeza',lbl:'Produto de limpeza',ic:'fa-spray-can',faixa:'ambiente'}
 ];
+// fornecedores que entregam produto acabado p/ fracionar (temperatura ambiente)
+const FORN_FRACIONAM=['nutrally','alecrim'];
 // perguntas 6.4.4 por tipo — "Sim" = conforme. "acao" = o que fazer quando "Não".
 const RECEB_CHECKS={
   carne_cong:[
@@ -3521,6 +3524,12 @@ const RECEB_CHECKS={
   suplemento:[
     {id:'emb',q:'Embalagem íntegra e lacrada?',acao:'Recusar'},
     {id:'rot',q:'Rótulo com lote, validade e registro MAPA?',acao:'Recusar'},
+    {id:'val',q:'Dentro da validade?',acao:'Recusar'}
+  ],
+  acabado:[
+    {id:'emb',q:'Embalagem íntegra e lacrada?',acao:'Recusar'},
+    {id:'rot',q:'Rótulo com produto, lote, validade e registro/SIF?',acao:'Recusar'},
+    {id:'amb',q:'Produto próprio p/ temperatura ambiente (não precisa refrigerar)?',acao:'Recusar / conferir conservação'},
     {id:'val',q:'Dentro da validade?',acao:'Recusar'}
   ],
   embalagem:[
@@ -3693,6 +3702,12 @@ function renderRecebimento(){
   if(tipo==='mp'){
     html+=`<div class="field" style="margin-top:10px"><label>Tipo de produto (define as checagens e a Tabela 2)</label>
       <div style="display:flex;gap:6px;flex-wrap:wrap">`+RECEB_TIPOS.map(t=>`<button class="btn btn-sm" style="flex:1 1 30%;min-width:92px;${tipoProduto===t.k?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setRecebProduto('${t.k}')"><i class="fas ${t.ic}" style="font-size:11px"></i> ${t.lbl}</button>`).join('')+`</div></div>`;
+    if(FORN_FRACIONAM.some(f=>(e.fornecedor||'').toLowerCase().includes(f)) && tipoProduto!=='acabado'){
+      html+=`<div style="background:#fff4e6;border:1px solid #D9922B;border-radius:9px;padding:9px 11px;margin-top:4px;font-size:12px;color:#8a5a12"><i class="fas fa-box-open"></i> <b>${_esc(e.fornecedor)}</b> entrega produto acabado p/ fracionar (temperatura ambiente). <button class="btn btn-sm" style="margin-top:6px;border-color:#D9922B;color:#8a5a12" onclick="setRecebProduto('acabado')">Usar “Produto acabado (fracionar)”</button></div>`;
+    }
+    if(tipoProduto==='acabado'){
+      html+=`<div style="background:#eef7ee;border:1px solid #2e7d32;border-radius:9px;padding:9px 11px;margin-top:4px;font-size:12px;color:#1b5e20"><i class="fas fa-circle-info"></i> Produto pronto, em <b>temperatura ambiente</b> (sem controle de temperatura). O <b>peso recebido (kg)</b> entra no relatório mensal como <b>kg fracionado</b> no mês.</div>`;
+    }
     // Veículo
     html+=`<div style="font-size:11px;font-weight:800;color:var(--text-2);margin:14px 0 2px;text-transform:uppercase;letter-spacing:.4px">1 · Veículo (6.4.2)</div>`;
     RECEB_VEIC.forEach(c=>{ html+=_recebTapRow('veic',c.id,c.q,c.na); });
@@ -5528,8 +5543,29 @@ function gerarRelatorioMensalOficial(){
   const sec=(t)=>{ if(y>265){ doc.addPage(); y=16; head(); } doc.setFillColor(237,244,224); doc.rect(L,y,PW-2*L,6,'F'); doc.setFontSize(9); doc.setFont('helvetica','bold'); doc.setTextColor(40,80,40); doc.text(t,L+2,y+4.2); doc.setTextColor(30,30,30); y+=8; };
   const tbl=(hd,body,empty)=>{ if(!body.length){ doc.setFontSize(8); doc.setFont('helvetica','italic'); doc.setTextColor(120,120,120); doc.text(empty||'Sem registros no mês.',L+2,y+1); doc.setTextColor(30,30,30); y+=6; return; } doc.autoTable({startY:y, head:[hd], body, theme:'grid', styles:{fontSize:7,cellPadding:1.3}, headStyles:{fillColor:[107,162,60],textColor:255,fontSize:7}, margin:{left:L,right:L}}); y=doc.lastAutoTable.finalY+5; };
   const inMes=d=>(d||'').slice(0,7)===mk;
+  const _num=s=>parseFloat((''+(s||'')).replace(',','.'))||0;
+  // Quantidade produzida e fracionada no mês (resumo p/ MAPA)
+  sec('1 · Quantidade produzida e fracionada no mês (kg)');
+  const comidaKg=(state.db.history||[]).filter(h=>inMes(h.date)).reduce((a,h)=>a+_num(h.totalKg),0);
+  const ph=(state.db.petiscosHistory||[]).filter(p=>inMes(p.date));
+  const kgCat=cat=>ph.filter(p=>p.category===cat).reduce((a,p)=>a+_num(p.kg),0);
+  const petKg=kgCat('petiscos'), mastKg=kgCat('mastigaveis'), caldoKg=kgCat('caldos');
+  const fracItens=(state.db.recebimentos||[]).filter(r=>inMes(r.data)&&r.tipoProduto==='acabado');
+  const fracKg=fracItens.reduce((a,r)=>a+_num(r.peso),0);
+  const totalGeral=comidaKg+petKg+mastKg+caldoKg+fracKg;
+  tbl(['Categoria','Kg no mês'], [
+    ['Comidas (dietas)', comidaKg.toFixed(2)],
+    ['Petiscos', petKg.toFixed(2)],
+    ['Mastigáveis', mastKg.toFixed(2)],
+    ['Caldos', caldoKg.toFixed(2)],
+    ['Produto acabado FRACIONADO (Nutrally, Alecrim Pet etc.)', fracKg.toFixed(2)],
+    ['TOTAL no mês', totalGeral.toFixed(2)]
+  ]);
+  // Fracionamento — detalhe
+  if(fracItens.length){ sec('1b · Fracionamento de produto acabado — detalhe (kg)');
+    tbl(['Data','Produto','Fornecedor','Kg fracionado'], fracItens.map(r=>[fmtD(r.data),(r.produto||'—').slice(0,24),(r.fornecedor||'—').slice(0,18),_num(r.peso).toFixed(2)])); }
   // Produções de comida
-  sec('1 · Produções de comida (temperaturas de cozimento)');
+  sec('1c · Produções de comida (temperaturas de cozimento)');
   tbl(['Data','Receitas','Temp. registradas'], (state.db.history||[]).filter(h=>inMes(h.date)).map(h=>[fmtD(h.date), ((h.recipes||[]).join(', ')||'—').slice(0,60), h.temps?Object.keys(h.temps).length+' itens':'—']));
   // Recebimentos
   sec('2 · Recebimentos (POP1)');
