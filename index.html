@@ -281,6 +281,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--green-dark); bac
 }
 
 #etiqueta-print { display:none; }
+#croqui-print { display:none; }
 #scan-overlay { position:fixed; inset:0; background:rgba(0,0,0,.92); z-index:400; display:flex; flex-direction:column; align-items:center; justify-content:center; }
 #scan-overlay video { width:92%; max-width:420px; border-radius:14px; }
 @media print {
@@ -290,7 +291,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--green-dark); bac
   body.printing-etiqueta #etiqueta-print .el { font-size:11px; line-height:1.35; margin-top:1mm; }
   body.printing-etiqueta #etiqueta-print .eb { font-weight:bold; font-size:13px; }
 }
-@media print { body:not(.printing-etiqueta) { font-size: 11px; } .bottom-nav, .topbar, .no-print { display: none !important; } }
+@media print { body:not(.printing-etiqueta):not(.printing-croqui) { font-size: 11px; } .bottom-nav, .topbar, .no-print { display: none !important; } }
+@media print {
+  body.printing-croqui > *:not(#croqui-print) { display:none !important; }
+  body.printing-croqui #croqui-print { display:block !important; }
+}
 </style>
 </head>
 <body>
@@ -664,6 +669,8 @@ function render() {
   if (state.page==='aguacaixa') return renderAguaCaixa();
   if (state.page==='cozimento') return renderCozimento();
   if (state.page==='registros') return renderRegistrosAuditaveis();
+  if (state.page==='croquis') return renderCroquis();
+  if (state.page==='dietanova') return renderDietaNova();
   if (state.role!=='fiscal' && (!getResp() || state.page==='identificacao')) return renderIdentificacao();
   if (state.role!=='fiscal' && state.page==='planos') return renderPlanos();
   if (state.role!=='fiscal' && state.page==='plano_novo') return renderPlanoForm();
@@ -991,6 +998,7 @@ function renderProducao() {
   const tutors = [...new Set(personalizadas.map(r=>r.tutor))];
 
   let html = _loginBar() + renderDateBar();
+  html+=`<button class="btn btn-full" style="margin-bottom:10px;background:#f3eef7;color:#8e44ad;border-color:#d9c6e6;font-weight:700" onclick="navigate('croquis')"><i class="fas fa-file-signature"></i> Dietas personalizadas — croquis & etiquetas</button>`;
 
   // ── AVISO: editando produção do histórico ──
   if(state.editingHistId){
@@ -5526,6 +5534,8 @@ function renderMonitor(which){
 function renderFlaviaMenu(){
   let html=_loginBar()+modoBanner('Responsável Técnica — painel'); html+=respBar();
   html+=`<button class="btn btn-primary btn-full" style="margin-bottom:12px;font-weight:700" onclick="navigate('bpf')"><i class="fas fa-list-check"></i> Todos os registros de BPF (tudo num lugar só)</button>`;
+  html+=_secHeader('Dietas personalizadas — validação (RT)','fa-file-signature','#8e44ad');
+  (function(){ const pend=_dietas().filter(d=>d.status==='aguardando').length; html+=_menuCard('croquis','fa-file-signature','Croquis a validar','IN 30/2009','Validar e liberar etiqueta','auto','#8e44ad', pend?{k:'pend',label:pend+' aguardando'}:{k:'ok',label:'em dia'}); })();
   html+=_secHeader('Monitorar e VERIFICAR (RT)','fa-user-check','#16a085');
   html+=`<div style="font-size:11px;color:var(--text-3);margin:-4px 2px 8px"><i class="fas fa-circle-info"></i> Veja o que a equipe lançou e registre a verificação da RT (por POP e por registro).</div>`;
   html+=_menuCard('mon_producao','fa-temperature-high','Produção — temperaturas','RE/POP5-9','A cada produção','producao','#16a085',_verifStatusPop('producao'));
@@ -7138,6 +7148,118 @@ async function abrirScanner(onCode, titulo){
 function fecharScanner(){ if(_scanStream){ try{ _scanStream.getTracks().forEach(t=>t.stop()); }catch(e){} _scanStream=null; } if(_scanRAF){ cancelAnimationFrame(_scanRAF); _scanRAF=null; } const ov=document.getElementById('scan-overlay'); if(ov) ov.remove(); }
 function _scanManual(){ const cb=_scanCb; fecharScanner(); const c=prompt('Digite o código do QR (ex.: PNCR|rc... ou PNCZ|cz...):'); if(c && cb) cb(c.trim()); }
 // ── Etiqueta (impressão térmica 58mm) ──
+// ════════ DIETAS PERSONALIZADAS — CROQUI + VALIDAÇÃO (IN 30/2009) ════════
+const _CROQ_EMPRESA = "Fabricado e Distribuído exclusivamente por AUMIGO NATURAU ALIMENTOS PARA PET LTDA. - CNPJ 33.210.959/0001-00 – Inscrição Estadual 34133560043 – Rua Rio do Sono, 135 - CEP 32800-224, Esmeraldas/MG. INDÚSTRIA BRASILEIRA. Fale conosco em: (31) 9.9731-0933 contato@petnaturau.com";
+const _CROQ_TRANSICAO = "Recomendamos que a transição alimentar seja feita de forma gradual, para melhor adaptação do intestino do cão";
+const _CROQ_LOTE = "LOTE, DATA FABRICAÇÃO E VALIDADE - data de fabricação e validade na forma de números. Exemplo: validade de 2 meses >>> DATA FABRICAÇÃO: 02/04/2021 ou 22/ABR/2021 – DATA VALIDADE: 02/06/2021 ou 22/ABR/2022 – atente para que o fundo dessa área seja branco ou em cor contrastante, para que as informações não possam ser apagadas ou borradas, devendo estar legíveis.";
+const _CROQ_CONSERV = ["Manter produto congelado a -18 °C","Após descongelado, manter refrigerado por no máximo 2 dias","Caso o cão não consuma, o alimento deve ser descartado"];
+const _CROQ_RT = "CRMV MG 2818/z S";
+const _MESES_PT = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+function _dietas(){ if(!state.db.dietasPersonalizadas) state.db.dietasPersonalizadas=[]; return state.db.dietasPersonalizadas; }
+function _croquiProx(){ if(!state.db.config) state.db.config={}; return (parseInt(state.db.config.croquiSeq)||196)+1; }
+function _mesAno(){ const d=new Date(); return ('0'+(d.getMonth()+1)).slice(-2)+'/'+d.getFullYear(); }
+function _dataExtenso(){ const d=new Date(); return 'Esmeraldas/MG, '+('0'+d.getDate()).slice(-2)+' de '+_MESES_PT[d.getMonth()]+' de '+d.getFullYear(); }
+function novaDieta(){ state.dietaEdit={pets:[{nome:'',peso:''}], tipo:'específico', categoria:'cão adulto manutenção', composicao:'', garantia:'', enriquecimento:''}; navigate('dietanova'); }
+function setDieta(k,v){ if(!state.dietaEdit) state.dietaEdit={}; state.dietaEdit[k]=v; if(k==='tipo') render(); }
+function dietaAddPet(){ state.dietaEdit.pets.push({nome:'',peso:''}); render(); }
+function dietaSetPet(i,k,v){ state.dietaEdit.pets[i][k]=v; }
+function dietaRemPet(i){ if(state.dietaEdit.pets.length>1) state.dietaEdit.pets.splice(i,1); render(); }
+function salvarDieta(){
+  const e=state.dietaEdit||{}; const pets=(e.pets||[]).filter(p=>(p.nome||'').trim());
+  if(!(e.cliente||'').trim()){ toast('⚠️ Informe o cliente/tutor'); return; }
+  if(!pets.length){ toast('⚠️ Informe ao menos um cão (nome)'); return; }
+  if(!(e.composicao||'').trim()){ toast('⚠️ Preencha a composição'); return; }
+  if(!(e.garantia||'').trim()){ toast('⚠️ Preencha os níveis de garantia (do nutricionista)'); return; }
+  if(e.tipo==='completo' && !(e.enriquecimento||'').trim()){ toast('⚠️ Dieta completa precisa do enriquecimento (vitaminas/minerais)'); return; }
+  if(!state.db.config) state.db.config={};
+  const num=_croquiProx(); state.db.config.croquiSeq=num;
+  _dietas().push({ id:'dp'+Date.now(), num, cliente:(e.cliente||'').trim(),
+    pets, nutri:(e.nutri||'').trim(), tipo:e.tipo||'específico', categoria:(e.categoria||'cão adulto manutenção').trim(),
+    composicao:(e.composicao||'').trim(), garantia:(e.garantia||'').trim(), enriquecimento:(e.enriquecimento||'').trim(),
+    elaborado:_mesAno(), status:'aguardando', criadoPor:getResp()||'', criadoEm:new Date().toLocaleString('pt-BR') });
+  logAudit('nova dieta personalizada (croqui '+num+')', (e.cliente||'')+' — '+pets.map(p=>p.nome).join(', '));
+  state.dietaEdit=null; saveData(); toast('✅ Croqui '+num+' criado — enviado para a RT validar'); navigate('croquis');
+}
+function _classifDieta(d){ return 'Alimento '+(d.tipo==='completo'?'completo':'específico')+' para '+(d.categoria||'cão adulto manutenção'); }
+function renderDietaNova(){
+  const e=state.dietaEdit||{pets:[{nome:'',peso:''}],tipo:'específico'};
+  let html=_voltar()+_regHeader('Nova dieta personalizada','Croqui '+_croquiProx()+' · IN 30/2009','Gui lança → RT valida','#8e44ad',null);
+  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">Preencha a formulação do cliente novo. O app monta o croqui (nº ${_croquiProx()}) seguindo a legislação e manda pra Lorian validar.</div>`;
+  html+=`<div class="card"><div class="field"><label>Cliente / tutor</label><input type="text" placeholder="Ex: Fátima" value="${_esc(e.cliente||'')}" oninput="setDieta('cliente',this.value)"></div>
+    <div style="font-weight:700;font-size:12px;margin:6px 0 4px">Cão(es) e peso da porção</div>`;
+  (e.pets||[]).forEach((p,i)=>{ html+=`<div class="row2" style="margin-bottom:6px;align-items:center"><div class="field" style="margin-bottom:0"><label>Nome do cão</label><input type="text" placeholder="Ex: Lord" value="${_esc(p.nome||'')}" oninput="dietaSetPet(${i},'nome',this.value)"></div>
+    <div class="field" style="margin-bottom:0"><label>Peso da porção</label><div style="display:flex;gap:6px"><input type="text" placeholder="Ex: 232,5g" value="${_esc(p.peso||'')}" oninput="dietaSetPet(${i},'peso',this.value)">${(e.pets.length>1)?`<button class="btn btn-icon btn-sm btn-danger" onclick="dietaRemPet(${i})"><i class="fas fa-trash-alt"></i></button>`:''}</div></div></div>`; });
+  html+=`<button class="btn btn-sm" onclick="dietaAddPet()"><i class="fas fa-plus"></i> Adicionar cão</button>
+    <div class="field" style="margin-top:10px"><label>Responsável pela dieta (nutricionista + CRMV)</label><input type="text" placeholder="Ex: Gabriela Rodrigues CRMV MG 10184" value="${_esc(e.nutri||'')}" oninput="setDieta('nutri',this.value)"></div></div>`;
+  // tipo específico/completo
+  html+=`<div class="card"><div style="font-weight:700;margin-bottom:6px">Classificação</div>
+    <div style="display:flex;gap:8px;margin-bottom:6px">
+      <button class="btn btn-full" style="${e.tipo!=='completo'?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setDieta('tipo','específico')">Específico<br><span style="font-size:10px;font-weight:400">sem suplemento</span></button>
+      <button class="btn btn-full" style="${e.tipo==='completo'?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setDieta('tipo','completo')">Completo<br><span style="font-size:10px;font-weight:400">com suplemento</span></button></div>
+    <div class="field" style="margin-bottom:0"><label>Categoria</label><input type="text" value="${_esc(e.categoria||'cão adulto manutenção')}" oninput="setDieta('categoria',this.value)"></div>
+    <div style="font-size:11px;color:var(--text-3);margin-top:6px"><i class="fas fa-circle-info"></i> Vai sair como: <b>${_classifDieta(e)}</b></div></div>`;
+  html+=`<div class="card"><div class="field"><label>Composição básica qualitativa</label><textarea rows="3" placeholder="Ingredientes. Para mais de uma receita use 'Opção 1: ...' em cada linha." oninput="setDieta('composicao',this.value)" style="width:100%">${_esc(e.composicao||'')}</textarea></div>
+    <div class="field"><label>Níveis de garantia (valores do nutricionista)</label><textarea rows="3" placeholder="Ex: Umidade máx. 760g/kg, Proteína Bruta mín. 45g/kg, ..." oninput="setDieta('garantia',this.value)" style="width:100%">${_esc(e.garantia||'')}</textarea></div>`;
+  if(e.tipo==='completo'){ html+=`<div class="field"><label>Enriquecimento por kg (vitaminas/minerais)</label><textarea rows="3" placeholder="Ex: Vitamina A (min) 1780 UI, Vitamina D3 (min) 285 UI, ..." oninput="setDieta('enriquecimento',this.value)" style="width:100%">${_esc(e.enriquecimento||'')}</textarea></div>`; }
+  else { html+=`<div style="font-size:11px;color:var(--text-3)">Específico: Enriquecimento = N/A (automático).</div>`; }
+  html+=`<button class="btn btn-primary btn-full" style="margin-top:10px;background:#8e44ad;border-color:#8e44ad" onclick="salvarDieta()"><i class="fas fa-file-signature"></i> Criar croqui e enviar p/ validação</button></div>`;
+  document.getElementById('content').innerHTML=html;
+}
+function renderCroquis(){
+  const isRT=(state.role==='lorian');
+  const arr=_dietas().slice().reverse();
+  let html=_voltar()+_regHeader('Croquis de dietas personalizadas', isRT?'Validar e liberar':'Acompanhar','IN 30/2009','#8e44ad',null);
+  if(!isRT) html+=`<button class="btn btn-primary btn-full" style="margin-bottom:12px;background:#8e44ad;border-color:#8e44ad" onclick="novaDieta()"><i class="fas fa-plus"></i> Nova dieta personalizada</button>`;
+  if(!arr.length){ html+=`<div class="empty"><i class="fas fa-file-lines"></i><p>Nenhum croqui ainda.</p></div>`; document.getElementById('content').innerHTML=html; return; }
+  const stCor={aguardando:'#D9922B',validada:'#2e7d32'}; const stLbl={aguardando:'Aguardando RT',validada:'Validada'};
+  html+=arr.map(d=>{ const cor=stCor[d.status]||'#8a95a1';
+    return `<div class="pkt-section" style="padding:12px 13px"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:14px">CROQ ${d.num} — ${_esc(d.cliente)}</b><div style="font-size:11px;color:var(--text-2)">${d.pets.map(p=>_esc(p.nome)+(p.peso?(' '+_esc(p.peso)):'')).join(', ')} · ${d.tipo}</div></div><span style="font-size:9px;font-weight:800;color:${cor};background:${cor}14;border:1px solid ${cor};padding:3px 8px;border-radius:10px;white-space:nowrap">${stLbl[d.status]||d.status}</span></div>
+      <div style="font-size:10px;color:var(--text-3);margin-top:3px">por ${_esc(d.criadoPor||'—')} · ${_esc(d.criadoEm||'')}${d.validadoPor?(' · validado por '+_esc(d.validadoPor)+' em '+fmtD(d.validadoEm||'')):''}</div>
+      <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+        <button class="btn btn-sm" onclick="imprimirCroqui('${d.id}')"><i class="fas fa-print"></i> Ver/Imprimir croqui</button>
+        ${isRT && d.status==='aguardando'?`<button class="btn btn-sm" style="background:#2e7d32;color:#fff;border-color:#2e7d32" onclick="validarCroqui('${d.id}')"><i class="fas fa-check"></i> Validar</button>`:''}
+        ${d.status==='validada'?`<span style="font-size:11px;color:#2e7d32;align-self:center"><i class="fas fa-circle-check"></i> Etiqueta liberada p/ produção</span>`:''}
+      </div></div>`; }).join('');
+  document.getElementById('content').innerHTML=html;
+}
+function validarCroqui(id){ const d=_dietas().find(x=>x.id===id); if(!d) return;
+  d.status='validada'; d.validadoPor=getResp()||'RT'; d.validadoEm=state.today.date;
+  logAudit('validou croqui '+d.num, d.cliente); saveData(); toast('✅ Croqui '+d.num+' validado — etiqueta liberada para a produção'); render();
+}
+function _croquiHdr(d,pag){ return `<table class="chdr"><tr><td class="clogo" rowspan="2"><img src="${_BRAND_LOGO_SRC()}"></td><td class="ctitle" colspan="4"><b>CROQUI DE RÓTULO – CROQUI ${d.num}</b></td></tr><tr><td>Elaborado em:<br>${d.elaborado||_mesAno()}</td><td>Revisão:<br>00</td><td>Revisado em:</td><td>Página:<br><b>${pag}</b> de 2</td></tr></table>`; }
+function _croquiHTML(d){
+  const esp=(d.tipo!=='completo'); const supl=esp?' Recomendamos o uso de suplementação para torna-lo completo.':'';
+  const consumo="sob refrigeração, utilizar em até 48h após descongelamento. Após descongelado, o alimento não deve ser recongelado. Caso o animal não consuma, descartar. Atenção: exposição máxima de 30 minutos. Antes, durante e após a oferta do alimento, não esqueça da boa higiene das mãos, utensílios e comedouros utilizados. A quantidade total diária deve ser oferecida ao seu cão adulto dividida em duas ou mais refeições."+supl+" Recomendamos o uso dos demais ingredientes solicitados pelo nutricionista. Produto isento de registro no Ministério da Agricultura, Pecuária e Abastecimento.";
+  const peso=(d.pets.length>1)?d.pets.map(p=>_esc(p.nome)+': '+_esc(p.peso)).join('<br>'):_esc((d.pets[0]||{}).peso||'');
+  const comp=_esc(d.composicao||'').replace(/\n/g,'<br>'); const gar=_esc(d.garantia||'').replace(/\n/g,'<br>');
+  const enr=esp?'N/A':(_esc(d.enriquecimento||'').replace(/\n/g,'<br>')||'N/A');
+  const naoSubst=esp?'<div>Esse produto não substitui um alimento completo</div>':'';
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:10.5pt;color:#111;line-height:1.3">
+    <style>.chdr{width:100%;border-collapse:collapse;margin-bottom:9px}.chdr td{border:1px solid #000;padding:4px 6px;font-size:8.5pt;text-align:center;vertical-align:middle}.chdr td.clogo{width:110px}.chdr td.clogo img{width:92px}.chdr td.ctitle{font-size:12pt}
+    .ch{font-size:10.5pt;margin:10px 0 2px;text-decoration:underline;text-transform:uppercase;font-weight:bold}.cb{margin:0 0 2px 4px}.csm{font-size:9pt}.clt{color:#c00;font-weight:bold;font-size:8.3pt}.cpb{page-break-before:always}</style>
+    ${_croquiHdr(d,1)}
+    <div class="ch">1. Designação do produto por nome e marca:</div>
+    <div class="cb">• <b>Nome do produto:</b> Personalizada ${d.pets.map(p=>_esc(p.nome)).join(' e ')}<br>• <b>Responsável pela dieta:</b> ${_esc(d.nutri||'NI')}<br>• <b>Classificação do produto:</b> ${_classifDieta(d)}</div>
+    <div class="ch">2. Conteúdo ou peso líquido:</div><div class="cb">${peso}</div>
+    <div class="ch">3. Indicação de uso*:</div><div class="cb" style="font-weight:bold">USO PROIBIDO NA ALIMENTAÇÃO DE RUMINANTES.</div><div class="cb">Produto Isento De Registro No Ministério Da Agricultura Pecuária E Abastecimento</div><div class="cb">${naoSubst}</div>
+    <div class="ch">4. Composição básica qualitativa*:</div><div class="cb">${comp}</div>
+    <div class="ch">5. Níveis de garantia*</div><div class="cb">${gar}</div>
+    <div class="ch">6. Enriquecimento por kg:</div><div class="cb">${enr}</div>
+    <div class="ch">7. Transição para uma nova dieta</div><div class="cb">${_CROQ_TRANSICAO}</div>
+    <div class="ch">8. Indicação de consumo*:</div><div class="cb csm">${consumo}</div><div class="cb clt">• ${_CROQ_LOTE}</div>
+    <div class="cpb"></div>${_croquiHdr(d,2)}
+    <div class="ch">9. Informações da empresa:</div><div class="cb csm">1) ${_CROQ_EMPRESA}</div>
+    <div class="ch">10. Cuidados e condições de conservação*:</div><div class="cb">${_CROQ_CONSERV.map(c=>'• '+c).join('<br>')}</div>
+    <div class="cb"><b>ANEXAR EMBALAGEM ORIGINAL A ESTE DOCUMENTO</b></div><div class="cb csm">• Este documento deve ser assinado e carimbado pelo Responsável Técnico e estar disponível na empresa, junto com uma cópia da embalagem original e análise, se for o caso.</div>
+    <div style="margin-top:22px">${_dataExtenso()}<br><br><div style="width:230px;border-top:1px solid #000;padding-top:2px">Responsável Técnico</div>${_CROQ_RT}</div>
+  </div>`;
+}
+function imprimirCroqui(id){ const d=_dietas().find(x=>x.id===id); if(!d) return;
+  let box=document.getElementById('croqui-print'); if(box) box.remove();
+  box=document.createElement('div'); box.id='croqui-print'; box.innerHTML=_croquiHTML(d); document.body.appendChild(box);
+  document.body.classList.add('printing-croqui');
+  setTimeout(()=>{ try{ window.print(); }catch(e){} setTimeout(()=>document.body.classList.remove('printing-croqui'),500); }, 300);
+}
 function imprimirEtiqueta(qrText, linhas){
   const url=_qrDataURL(qrText, 6); if(!url){ toast('⚠️ Gerador de QR não carregou'); return; }
   let d=document.getElementById('etiqueta-print'); if(d) d.remove();
@@ -7349,7 +7471,7 @@ try{ history.replaceState(null,'',location.pathname+location.hash); }catch(e){}
 if (getCentral()) {
   state.driveToken='central';
   const _ab=document.getElementById('auth-btn'); if(_ab) _ab.className='auth-btn connected';
-  const _al=document.getElementById('auth-label'); if(_al) _al.textContent='Central ✓';
+  const _al=document.getElementById('auth-label'); if(_al){ let _id=''; try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); _id=m?('·'+m[1].slice(-5)):''; }catch(e){} _al.textContent='Central ✓'+_id; }
   loadData();
 } else {
   const gotToken = checkAuthCallback();
