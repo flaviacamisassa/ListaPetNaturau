@@ -481,7 +481,15 @@ function checkAuthCallback() {
 function getCentral(){ try{ return localStorage.getItem('petnaturau-central')||''; }catch(e){ return ''; } }
 function setCentral(url){ url=(url||'').trim(); try{ if(url) localStorage.setItem('petnaturau-central',url); else localStorage.removeItem('petnaturau-central'); }catch(e){} toast(url?'✅ Central conectada — recarregando…':'Central removida'); setTimeout(function(){ location.href=location.pathname; }, 500); }
 function promptCentral(){ const u=prompt('Cole o endereço (link /exec) da central de dados do Apps Script:', getCentral()); if(u) setCentral(u); }
-function _dbVazio(db){ if(!db||typeof db!=='object') return true; const a=k=>Array.isArray(db[k])&&db[k].length; const o=k=>db[k]&&typeof db[k]==='object'&&Object.keys(db[k]).length; if(a('history')||a('recebimentos')||a('petiscosHistory')||a('conduta')||a('agua')||a('pragas')||a('manutencao')) return false; if(o('inventario')||o('tempEquip')||o('higienizacao')||o('rt')||o('assinaturas')) return false; return true; }
+function _dbVazio(db){ if(!db||typeof db!=='object') return true;
+  const a=k=>Array.isArray(db[k])&&db[k].length; const o=k=>db[k]&&typeof db[k]==='object'&&Object.keys(db[k]).length;
+  // conta TODOS os tipos de registro (qualquer um deles = não está vazio)
+  const arrays=['history','recebimentos','petiscosHistory','conduta','agua','aguaReg','pragas','iscas','manutencao','calibracoes','treinamentos','residuos','carnesCozidas','inspecaoPreOp','higienePessoal','prestadores','fornecedores','produtosLimpeza','planosAcao'];
+  const objs=['inventario','tempEquip','higienizacao','higNC','rt','assinaturas','verifPop','verifRec','carnesSexta'];
+  for(let i=0;i<arrays.length;i++){ if(a(arrays[i])) return false; }
+  for(let i=0;i<objs.length;i++){ if(o(objs[i])) return false; }
+  return true;
+}
 
 async function loadData() {
   if (getCentral()) {
@@ -590,10 +598,24 @@ function ensureDbShape(){
 
 async function saveData() {
   if (!state.db) return;
+  // 🛡️ TRAVA DE SEGURANÇA: nunca enviar/gravar dados vazios por cima de dados cheios.
+  // (evita que uma aba antiga/vazia apague a central ou o backup local)
+  if (_dbVazio(state.db)) {
+    let localTemDados=false;
+    try{ const ld=localStorage.getItem('petnaturau-db'); localTemDados = ld && !_dbVazio(JSON.parse(ld)); }catch(e){}
+    if (localTemDados) {
+      toast('🛡️ Proteção: esta aba está vazia — NÃO salvei (pra não apagar seus dados). Recarregue a página (F5).');
+      return;
+    }
+  }
   const body = JSON.stringify(state.db, null, 2);
   // sempre salva local como backup
   localStorage.setItem('petnaturau-db', body);
   if (getCentral()) {
+    if (_dbVazio(state.db)) {
+      toast('🛡️ Proteção: dados vazios nesta aba — não enviei à central (pra não apagar). Recarregue a página.');
+      return;
+    }
     try{
       const res=await fetch(getCentral(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'save',db:state.db})});
       const txt=await res.text(); let r=null; try{ r=JSON.parse(txt); }catch(e){}
@@ -3687,7 +3709,7 @@ async function lerNotaFiscalIA(){
     const itens=c.itens||c.produtos||[];
     let add=0;
     if(Array.isArray(itens)){ itens.forEach(it=>{ const nome=((it.produto||it.nome||'')+'').trim(); if(!nome) return;
-      n.itens.push({ tipoProduto:n.tipoPadrao||'', produto:nome, peso:((it.quantidade||it.peso||it.qtd||'')+'').trim(), lote:((it.lote||'')+'').trim(), validade:((it.validade||'')+'').trim(), prodCheck:{}, decisao:'' }); add++; }); }
+      n.itens.push({ tipoProduto:n.tipoPadrao||'', produto:nome, peso:((it.quantidade||it.peso||it.qtd||'')+'').trim(), volumes:((it.volumes||it.caixas||'')+'').trim(), lote:((it.lote||'')+'').trim(), validade:((it.validade||'')+'').trim(), prodCheck:{}, decisao:'' }); add++; }); }
     const m=_fornMemGet(n.fornecedor); if(m&&!n.cif&&!n.cifNA){ n.cif=m.cif||''; if(m.cifNA) n.cifNA=true; }
     state.aiLoading=false; render();
     toast(add?('✅ IA leu a nota: '+add+' item(ns) — confira antes de salvar'):'IA leu a nota, mas não achou itens — confira a foto');
@@ -3764,12 +3786,14 @@ function renderRecebNF(){
     html+=`<div class="field" style="margin-bottom:6px"><label>Produto</label><input type="text" placeholder="Ex: Coração bovino" value="${_esc(it.produto||'')}" oninput="nfSetItem(${i},'produto',this.value)"></div>
       <div class="row2"><div class="field" style="margin-bottom:0"><label>Marca</label><input type="text" value="${_esc(it.marca||'')}" oninput="nfSetItem(${i},'marca',this.value)"></div>
       <div class="field" style="margin-bottom:0"><label>Lote</label><input type="text" value="${_esc(it.lote||'')}" oninput="nfSetItem(${i},'lote',this.value)"></div></div>`;
-    if(faixa!=='ambiente'){ html+=`<div class="row2" style="margin-top:6px"><div class="field" style="margin-bottom:0"><label>Temperatura (°C)</label><input type="text" inputmode="decimal" value="${_esc(it.temp||'')}" oninput="nfSetItem(${i},'temp',this.value)" onchange="render()"></div>
+    if(faixa!=='ambiente'){ html+=`<div class="row2" style="margin-top:6px"><div class="field" style="margin-bottom:0"><label>Temperatura (°C)</label><div style="display:flex;gap:6px"><button class="btn btn-sm" style="padding:7px 10px;font-weight:800;min-width:34px" onclick="toggleSinal(function(){return (state.recebNF.itens[${i}]||{}).temp;}, function(x){nfSetItem(${i},'temp',x);})" title="Negativo / positivo">±</button><input type="text" inputmode="decimal" placeholder="ex: -14,3" value="${_esc(it.temp||'')}" oninput="nfSetItem(${i},'temp',this.value)" onchange="render()" style="flex:1"></div></div>
       <div class="field" style="margin-bottom:0"><label>Peso (kg)</label><input type="text" inputmode="decimal" value="${_esc(it.peso||'')}" oninput="nfSetItem(${i},'peso',this.value)"></div></div>
-      <div class="field" style="margin-top:6px"><label>Validade</label><input type="date" value="${it.validade||''}" oninput="nfSetItem(${i},'validade',this.value)"></div>`;
-      if(sug&&it.temp){ const t2=_tabela2(it.tipoProduto,it.temp); if(t2){ html+=`<div style="margin-top:6px;background:${_decCor[t2.d]}1a;border:1px solid ${_decCor[t2.d]};color:${_decCor[t2.d]};border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700"><i class="fas fa-temperature-half"></i> ${_decLbl[t2.d]} — ${t2.msg}</div>`; } }
-    } else { html+=`<div class="row2" style="margin-top:6px"><div class="field" style="margin-bottom:0"><label>Peso/quantidade</label><input type="text" inputmode="decimal" placeholder="kg" value="${_esc(it.peso||'')}" oninput="nfSetItem(${i},'peso',this.value)"></div>
+      <div class="row2" style="margin-top:6px"><div class="field" style="margin-bottom:0"><label>Nº de volumes (caixas)</label><input type="text" inputmode="numeric" placeholder="Ex: 4" value="${_esc(it.volumes||'')}" oninput="nfSetItem(${i},'volumes',this.value)"></div>
       <div class="field" style="margin-bottom:0"><label>Validade</label><input type="date" value="${it.validade||''}" oninput="nfSetItem(${i},'validade',this.value)"></div></div>`;
+      if(sug&&it.temp){ const t2=_tabela2(it.tipoProduto,it.temp); if(t2){ html+=`<div style="margin-top:6px;background:${_decCor[t2.d]}1a;border:1px solid ${_decCor[t2.d]};color:${_decCor[t2.d]};border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700"><i class="fas fa-temperature-half"></i> ${_decLbl[t2.d]} — ${t2.msg}</div>`; } }
+    } else { html+=`<div class="row2" style="margin-top:6px"><div class="field" style="margin-bottom:0"><label>Peso/quantidade (kg)</label><input type="text" inputmode="decimal" placeholder="kg" value="${_esc(it.peso||'')}" oninput="nfSetItem(${i},'peso',this.value)"></div>
+      <div class="field" style="margin-bottom:0"><label>Nº de volumes (caixas)</label><input type="text" inputmode="numeric" placeholder="Ex: 4" value="${_esc(it.volumes||'')}" oninput="nfSetItem(${i},'volumes',this.value)"></div></div>
+      <div class="field" style="margin-top:6px"><label>Validade</label><input type="date" value="${it.validade||''}" oninput="nfSetItem(${i},'validade',this.value)"></div>`;
       if(it.tipoProduto==='acabado') html+=`<div style="font-size:11px;color:#1b5e20;margin-top:4px"><i class="fas fa-circle-info"></i> Entra no relatório mensal como kg fracionado.</div>`;
     }
     if(it.tipoProduto){ html+=`<div style="font-size:11px;font-weight:700;color:var(--text-2);margin-top:8px">Checagens do produto</div>`;
@@ -3881,7 +3905,7 @@ function renderRecebimento(){
     if(faixa!=='ambiente'){
       const t2=_tabela2(tipoProduto,e.temp);
       html+=`<div style="font-size:11px;font-weight:800;color:var(--text-2);margin:14px 0 2px;text-transform:uppercase;letter-spacing:.4px">4 · Temperatura (6.4.5)</div>
-      <div class="row2"><div class="field" style="margin-bottom:0"><label>Temperatura exata (°C)</label><input type="text" inputmode="decimal" placeholder="Ex: −14,3" value="${v('temp')}" oninput="setRecebEdit('temp',this.value);setTimeout(()=>{},0)" onchange="render()"></div>
+      <div class="row2"><div class="field" style="margin-bottom:0"><label>Temperatura exata (°C)</label><div style="display:flex;gap:6px"><button class="btn btn-sm" style="padding:7px 10px;font-weight:800;min-width:34px" onclick="toggleSinal(function(){return (state.recebEdit||{}).temp;}, function(x){setRecebEdit('temp',x);})" title="Negativo / positivo">±</button><input type="text" inputmode="decimal" placeholder="Ex: −14,3" value="${v('temp')}" oninput="setRecebEdit('temp',this.value)" onchange="render()" style="flex:1"></div></div>
       <div class="field" style="margin-bottom:0"><label>Peso recebido (kg)</label><input type="text" inputmode="decimal" placeholder="Ex: 30" value="${v('peso')}" oninput="setRecebEdit('peso',this.value)"></div></div>`;
       html+=`<div class="field" style="margin-top:8px"><label>Nº de volumes (caixas) — para o QR</label><input type="text" inputmode="numeric" placeholder="Ex: 4" value="${v('volumes')}" oninput="setRecebEdit('volumes',this.value)"></div>`;
       html+=_tabela2Legenda(tipoProduto, e.temp);
@@ -4809,6 +4833,8 @@ function renderAguaCaixa(){
 }
 // ── RE002/POP6 — TEMPERATURA DOS EQUIPAMENTOS (diário) — seleção ──
 function setTemp(eq,v){ const d=state.tempDate||state.today.date; if(!state.db.tempEquip) state.db.tempEquip={}; if(!state.db.tempEquip[d]) state.db.tempEquip[d]={}; state.db.tempEquip[d][eq]=v; }
+function toggleSinalTemp(eq){ const d=state.tempDate||state.today.date; const rec=(state.db.tempEquip||{})[d]||{}; let v=String(rec[eq]===undefined?'':rec[eq]).trim(); if(v==='Em manutenção') return; if(v===''){ setTemp(eq,'-'); render(); return; } if(v.charAt(0)==='-') v=v.slice(1); else v='-'+v; setTemp(eq,v); render(); }
+function toggleSinal(getter,setter){ let v=String(getter()||'').trim(); if(v===''){ setter('-'); } else if(v.charAt(0)==='-'){ setter(v.slice(1)); } else { setter('-'+v); } render(); }
 function setTempDate(v){ state.tempDate=v; render(); }
 function setTempHora(v){ const d=state.tempDate||state.today.date; if(!state.db.tempEquip) state.db.tempEquip={}; if(!state.db.tempEquip[d]) state.db.tempEquip[d]={}; state.db.tempEquip[d].horario=v; }
 function lerTempIA(eq, input){
@@ -4849,7 +4875,8 @@ function renderTempEquip(){
     const isManut=cur==='Em manutenção';
     const alerta=(neg && cur!=='' && !isManut && parseFloat(cur.replace(',','.'))> -12);
     const ej=eq.replace(/'/g,"\\'");
-    return `<input type="text" inputmode="decimal" placeholder="${neg?'ex: -15,4':'ex: 4,2'}" value="${isManut?'':_esc(cur)}" oninput="setTemp('${ej}',this.value)" onchange="render()" style="width:96px;text-align:center;${alerta?'border:2px solid #C0392B':''}" ${isManut?'disabled':''}>`
+    const signBtn = (neg && !isManut) ? `<button class="btn btn-sm" style="padding:7px 10px;font-weight:800;min-width:34px" onclick="toggleSinalTemp('${ej}')" title="Deixar negativo / positivo">±</button>` : '';
+    return signBtn+`<input type="text" inputmode="decimal" placeholder="${neg?'ex: -15,4':'ex: 4,2'}" value="${isManut?'':_esc(cur)}" oninput="setTemp('${ej}',this.value)" onchange="render()" style="width:84px;text-align:center;${alerta?'border:2px solid #C0392B':''}" ${isManut?'disabled':''}>`
       +`<button class="btn btn-sm" style="padding:7px 9px;${isManut?'background:#8a95a1;color:#fff;border-color:#8a95a1':''}" onclick="setTemp('${ej}','${isManut?'':'Em manutenção'}');render()" title="Em manutenção (desligado)">${isManut?'manut.':'<i class=\'fas fa-wrench\'></i>'}</button>`;
   };
   const algumAlerta=tempForaLimite(rec);
