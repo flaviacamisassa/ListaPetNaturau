@@ -483,9 +483,42 @@ function checkAuthCallback() {
 
 // ── DATA PERSISTENCE ─────────────────────────────────────
 // ── CENTRAL DE DADOS (Apps Script) — arquivo compartilhado ──
+const APP_BUILD='22dez-e';
+function _centralSufixo(){ try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); return m?('·'+m[1].slice(-5)):''; }catch(e){ return ''; } }
+// Indicador de sincronização: 'ok' = subiu pra central · 'erro'/'pendente' = ainda só no aparelho
+function _setSync(st){
+  try{ if(st==='ok') localStorage.removeItem('petnaturau-sync-pend'); else localStorage.setItem('petnaturau-sync-pend', st||'erro'); }catch(e){}
+  const al=document.getElementById('auth-label'); if(!al) return;
+  if(st==='ok') al.textContent='Central ✓'+_centralSufixo()+'·'+APP_BUILD;
+  else al.textContent='⚠ não enviado'+_centralSufixo()+'·'+APP_BUILD;
+}
 function getCentral(){ try{ return localStorage.getItem('petnaturau-central')||''; }catch(e){ return ''; } }
 function setCentral(url){ url=(url||'').trim(); try{ if(url) localStorage.setItem('petnaturau-central',url); else localStorage.removeItem('petnaturau-central'); }catch(e){} toast(url?'✅ Central conectada — recarregando…':'Central removida'); setTimeout(function(){ location.href=location.pathname; }, 500); }
 function promptCentral(){ const u=prompt('Cole o endereço (link /exec) da central de dados do Apps Script:', getCentral()); if(u) setCentral(u); }
+// ── União não-destrutiva (recupera registros que ficaram só no aparelho e não subiram à central) ──
+function _isPlainObj(x){ return x && typeof x==='object' && !Array.isArray(x); }
+function _idArrUnion(cen, loc){
+  const out=cen.slice(); const ids=new Set(); cen.forEach(x=>{ if(x&&x.id!=null) ids.add(x.id); });
+  loc.forEach(x=>{ if(x&&x.id!=null){ if(!ids.has(x.id)){ out.push(x); ids.add(x.id); } } });
+  return out;
+}
+function _deepUnion(cen, loc){
+  if(loc===undefined||loc===null) return cen;
+  if(cen===undefined||cen===null) return loc;
+  if(Array.isArray(cen)&&Array.isArray(loc)){
+    const idObjs=arr=>arr.length&&arr.every(_isPlainObj)&&arr.some(x=>x&&x.id!=null);
+    if(idObjs(cen)||idObjs(loc)) return _idArrUnion(cen.filter(_isPlainObj), loc.filter(_isPlainObj));
+    return cen.length?cen:loc; // listas sem id (ex: receitas): mantém a central se houver
+  }
+  if(_isPlainObj(cen)&&_isPlainObj(loc)){
+    const out={}; for(const k in cen) out[k]=cen[k];
+    for(const k in loc){ out[k]=(k in out)?_deepUnion(out[k], loc[k]):loc[k]; }
+    return out;
+  }
+  return cen; // folha ou tipos diferentes: a central vence (ela já existe)
+}
+// true se `loc` tem algo que `cen` não tem (registro preso no aparelho)
+function _temExtra(cen, loc){ try{ return JSON.stringify(_deepUnion(cen,loc))!==JSON.stringify(cen); }catch(e){ return false; } }
 function _dbVazio(db){ if(!db||typeof db!=='object') return true;
   const a=k=>Array.isArray(db[k])&&db[k].length; const o=k=>db[k]&&typeof db[k]==='object'&&Object.keys(db[k]).length;
   // conta TODOS os tipos de registro (qualquer um deles = não está vazio)
@@ -510,7 +543,18 @@ async function loadData() {
           state.db=localDb; ensureDbShape(); await saveData(); render(); _carregarRecebimento(); return;
         }
       }
-      state.db=db; try{ localStorage.setItem('petnaturau-db', JSON.stringify(db)); }catch(e){}
+      // 🔗 União: recupera registros que ficaram só neste aparelho (não subiram à central por falha de conexão)
+      let localDb2=null; try{ const raw=localStorage.getItem('petnaturau-db'); localDb2=raw?JSON.parse(raw):null; }catch(e){}
+      let precisaReenviar=false;
+      if(localDb2 && !_dbVazio(localDb2) && _temExtra(db, localDb2)){
+        state.db=_deepUnion(db, localDb2); precisaReenviar=true;
+      } else {
+        state.db=db;
+      }
+      try{ localStorage.setItem('petnaturau-db', JSON.stringify(state.db)); }catch(e){}
+      ensureDbShape();
+      if(precisaReenviar){ render(); _carregarRecebimento(); _setSync('pendente');
+        try{ await saveData(); }catch(e){} return; }
     }catch(e){
       const raw=localStorage.getItem('petnaturau-db'); state.db = raw?JSON.parse(raw):defaultDB();
       toast('⚠️ Central indisponível — usando a última cópia deste aparelho');
@@ -624,9 +668,9 @@ async function saveData() {
     try{
       const res=await fetch(getCentral(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'save',db:state.db})});
       const txt=await res.text(); let r=null; try{ r=JSON.parse(txt); }catch(e){}
-      if(r && r.error){ toast('⚠️ Central: '+r.error); }
-      else { toast('💾 Salvo na central'); }
-    }catch(e){ toast('⚠️ Sem conexão com a central — salvo só neste aparelho'); }
+      if(r && r.error){ toast('⚠️ Central: '+r.error); _setSync('erro'); }
+      else { toast('💾 Salvo na central'); _setSync('ok'); }
+    }catch(e){ toast('⚠️ Sem internet — salvo só neste aparelho. Vou reenviar sozinho quando abrir com internet.'); _setSync('erro'); }
     return;
   }
   if (!state.driveToken || state.driveToken === 'local') return;
@@ -671,6 +715,7 @@ function render() {
   if (state.page==='registros') return renderRegistrosAuditaveis();
   if (state.page==='croquis') return renderCroquis();
   if (state.page==='dietanova') return renderDietaNova();
+  if (state.page==='relprodrt') return renderRelProducaoRT();
   if (state.role!=='fiscal' && (!getResp() || state.page==='identificacao')) return renderIdentificacao();
   if (state.role!=='fiscal' && state.page==='planos') return renderPlanos();
   if (state.role!=='fiscal' && state.page==='plano_novo') return renderPlanoForm();
@@ -4625,7 +4670,7 @@ function verAguaReg(id){ const r=(state.db.aguaReg||[]).find(x=>x.id===id); if(!
   if(r.anexo){ const isPdf=/^data:application\/pdf/.test(r.anexo);
     anexo = isPdf
       ? `<a href="${r.anexo}" target="_blank" class="btn btn-full" style="margin-top:12px;background:#16a085;color:#fff;border-color:#16a085"><i class="fas fa-file-pdf"></i> Abrir conta anexada (PDF)</a>`
-      : `<div style="margin-top:12px"><div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-2);margin-bottom:5px">Conta anexada</div><a href="${r.anexo}" target="_blank"><img src="${r.anexo}" style="max-width:100%;border:1px solid var(--border);border-radius:8px;display:block"></a><div style="font-size:10px;color:var(--text-3);margin-top:3px">Toque na imagem para abrir em tamanho grande.</div></div>`;
+      : `<div style="margin-top:12px"><div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-2);margin-bottom:5px">Conta anexada</div><img src="${r.anexo}" onclick="abrirFoto(this.src)" title="Clique para ampliar" style="max-width:100%;border:1px solid var(--border);border-radius:8px;display:block;cursor:zoom-in"><div style="font-size:10px;color:var(--text-3);margin-top:3px"><i class="fas fa-magnifying-glass-plus"></i> Toque na imagem para abrir em tamanho grande.</div></div>`;
   } else { anexo=`<div style="font-size:11px;color:var(--text-3);margin-top:12px">Nenhum anexo foi guardado neste registro.</div>`; }
   const verif=_verifRegBlock('aguaReg', r.id);
   const editBtn=`<button class="btn btn-sm" style="border-color:#1F6F8B;color:#1F6F8B" onclick="editReg('aguaReg','${r.id}')"><i class="fas fa-pen"></i> Editar</button>`;
@@ -4649,9 +4694,45 @@ const _REGLBL={
 };
 const _REG_ANEXO_KEYS=['anexo','foto','certificado','comprovante','docFoto','laudo'];
 function _isDataURL(v){ return typeof v==='string' && v.indexOf('data:')===0; }
+// Visualizador de foto/NF em tela cheia (data: URLs não abrem em nova aba no celular → abrimos dentro do app)
+function abrirFoto(src){
+  if(!src) return;
+  let ov=document.getElementById('foto-lightbox'); if(ov) ov.remove();
+  const isPdf=/^data:application\/pdf/.test(src);
+  ov=document.createElement('div'); ov.id='foto-lightbox';
+  ov.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.93);display:flex;align-items:center;justify-content:center;overscroll-behavior:contain';
+  const bar=document.createElement('div');
+  bar.style.cssText='position:absolute;top:0;left:0;right:0;z-index:2;display:flex;gap:10px;justify-content:space-between;align-items:center;padding:12px 14px;color:#fff;background:linear-gradient(rgba(0,0,0,.55),transparent)';
+  bar.innerHTML='<span style="font-size:12.5px;font-weight:700;line-height:1.3">'+(isPdf?'<i class="fas fa-file-pdf"></i> Nota fiscal (PDF)':'<i class="fas fa-magnifying-glass-plus"></i> Toque na imagem p/ ampliar · arraste p/ mover')+'</span>';
+  const close=document.createElement('button'); close.innerHTML='<i class="fas fa-xmark"></i> Fechar';
+  close.style.cssText='background:#fff;color:#111;border:none;border-radius:20px;padding:8px 15px;font-weight:700;font-size:14px;cursor:pointer;flex:0 0 auto';
+  close.onclick=()=>ov.remove(); bar.appendChild(close); ov.appendChild(bar);
+  if(isPdf){
+    const fr=document.createElement('iframe'); fr.src=src;
+    fr.style.cssText='width:96vw;height:84vh;border:0;background:#fff;border-radius:8px;margin-top:38px';
+    ov.appendChild(fr);
+  } else {
+    const wrap=document.createElement('div');
+    wrap.style.cssText='width:100vw;height:100vh;overflow:auto;display:flex;align-items:center;justify-content:center;-webkit-overflow-scrolling:touch';
+    const img=document.createElement('img'); img.src=src;
+    img.style.cssText='max-width:98vw;max-height:92vh;object-fit:contain;border-radius:6px;cursor:zoom-in';
+    let zoomed=false;
+    img.onclick=function(e){ e.stopPropagation(); zoomed=!zoomed;
+      if(zoomed){ img.style.maxWidth='none'; img.style.maxHeight='none'; img.style.width='185vw'; img.style.cursor='zoom-out'; }
+      else { img.style.width=''; img.style.maxWidth='98vw'; img.style.maxHeight='92vh'; img.style.cursor='zoom-in'; } };
+    wrap.appendChild(img); ov.appendChild(wrap);
+    wrap.addEventListener('click', e=>{ if(e.target===wrap) ov.remove(); });
+    const dl=document.createElement('a'); dl.href=src; dl.download='nota-fiscal.jpg';
+    dl.innerHTML='<i class="fas fa-download"></i> Baixar';
+    dl.style.cssText='position:absolute;bottom:18px;left:50%;transform:translateX(-50%);z-index:2;background:#16a085;color:#fff;border-radius:22px;padding:10px 18px;font-weight:700;font-size:14px;text-decoration:none';
+    ov.appendChild(dl);
+  }
+  ov.addEventListener('click', e=>{ if(e.target===ov) ov.remove(); });
+  document.body.appendChild(ov);
+}
 function _anexoHTML(v,label){ if(!_isDataURL(v)) return ''; const pdf=/^data:application\/pdf/.test(v);
-  return pdf?`<a href="${v}" target="_blank" class="btn btn-sm" style="margin:4px 6px 0 0;background:#16a085;color:#fff;border-color:#16a085"><i class="fas fa-file-pdf"></i> ${label||'Abrir PDF'}</a>`
-            :`<a href="${v}" target="_blank" style="display:inline-block;margin:4px 6px 0 0"><img src="${v}" style="height:76px;border-radius:7px;border:1px solid var(--border)"></a>`;
+  return pdf?`<button type="button" class="btn btn-sm" style="margin:4px 6px 0 0;background:#16a085;color:#fff;border-color:#16a085" onclick="abrirFoto(this.dataset.src)" data-src="${v}"><i class="fas fa-file-pdf"></i> ${label||'Abrir PDF'}</button>`
+            :`<img src="${v}" onclick="abrirFoto(this.src)" title="Clique para ampliar" style="height:122px;border-radius:8px;border:1px solid var(--border);margin:4px 6px 0 0;cursor:zoom-in;object-fit:cover;vertical-align:top">`;
 }
 function _regTemAnexo(r){ if(!r) return false; if((r.fotos||[]).length) return true; if((r.anexos||[]).length) return true; return _REG_ANEXO_KEYS.some(k=>r[k]); }
 function markVerifReg(store,id,val){ const key=store+'|'+id; if(!state.db.verifRec) state.db.verifRec={}; const cur=state.db.verifRec[key]||{}; state.db.verifRec[key]={resultado:(cur.resultado===val?'':val), obs:cur.obs||'', verificador:getResp()||'RT', data:state.today.date, savedAt:new Date().toLocaleString('pt-BR')}; logAudit('verificação RT (registro)', store+' · '+id+' · '+(_verifLabel(val)||'desmarcado')); saveData(); if(store==='aguaReg') verAguaReg(id); else verReg(store,id); }
@@ -5155,7 +5236,7 @@ function inventarioResumoHTML(){
     if(!itens.length && !fts.length) return;
     h+=`<div style="font-weight:700;font-size:12px;color:#d35400;margin:8px 0 3px">${g.label}</div>`;
     h+=itens.map(it=>`<div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0;border-bottom:1px solid var(--border)"><span>${it}</span><span style="font-weight:700">${_esc(saved[it])}</span></div>`).join('');
-    if(fts.length) h+=`<div style="margin-top:5px">`+fts.map(ft=>`<a href="${ft}" target="_blank"><img src="${ft}" style="height:92px;border-radius:6px;margin:0 5px 5px 0"></a>`).join('')+`</div>`;
+    if(fts.length) h+=`<div style="margin-top:5px">`+fts.map(ft=>`<img src="${ft}" onclick="abrirFoto(this.src)" title="Clique para ampliar" style="height:92px;border-radius:6px;margin:0 5px 5px 0;cursor:zoom-in;object-fit:cover">`).join('')+`</div>`;
   });
   return h;
 }
@@ -5360,7 +5441,7 @@ function renderRT(key){
   html+=lista.map(r=>{
     const resumo=cfg.campos.slice(0,3).map(c=> r.vals[c.k]?('<b>'+c.label+':</b> '+_esc(r.vals[c.k])):'').filter(Boolean).join(' · ');
     const ax=(r.anexos||[]).map(a=> a.t==='image'
-        ? `<a href="${a.d}" target="_blank"><img src="${a.d}" style="height:58px;border-radius:5px;margin:4px 4px 0 0"></a>`
+        ? `<img src="${a.d}" onclick="abrirFoto(this.src)" title="Clique para ampliar" style="height:58px;border-radius:5px;margin:4px 4px 0 0;cursor:zoom-in;object-fit:cover">`
         : `<a href="${a.d}" download="${a.n}" style="font-size:11px;display:inline-block;margin:4px 8px 0 0"><i class="fas fa-file-pdf" style="color:#c0392b"></i> ${a.n}</a>`).join('');
     const canc=r.cancelado;
     const btn = moduloAssinado(key) ? `<span style="font-size:11px;color:#2e7d32"><i class="fas fa-lock"></i> assinado</span>` : (canc?'':`<button class="btn btn-icon btn-sm" style="border-color:#C0392B;color:#C0392B" title="Cancelar" onclick="cancelRTentry('${key}','${r.id}')"><i class="fas fa-ban"></i></button>`);
@@ -5435,7 +5516,7 @@ function renderMonitor(which){
     if(!arr.length) html+=_monEmpty('Nenhum recebimento lançado.');
     html+=arr.map(r=>`<div class="pkt-section"><div style="font-weight:700;font-size:13px">${_esc(r.produto)} <span style="font-size:10px;color:var(--text-3)">(${r.tipo==='emb'?'embalagem':'matéria-prima'})</span></div>
       <div style="font-size:12px;color:var(--text-2);margin-top:2px">${r.marca?('Marca '+_esc(r.marca)+' · '):''}${_esc(r.fornecedor)||''}${(r.marca||r.fornecedor)?' · ':''}Lote ${_esc(r.lote)||'—'}${r.nf?(' · NF '+_esc(r.nf)):''}<br>Receb. ${fmtD(r.data)}${r.validade?(' · Val. '+fmtD(r.validade)):''}${r.saldo?(' · '+_esc(r.saldo)+(r.tipo==='emb'?' un':' kg')):''}${r.temp?(' · '+_esc(r.temp)+'°C'):''}${r.sif?(' · SIF '+_esc(r.sif)):''}</div>
-      ${(r.fotos&&r.fotos.length)?('<div style="margin-top:5px">'+r.fotos.map(f=>`<a href="${f}" target="_blank"><img src="${f}" style="height:70px;border-radius:5px;margin:0 5px 0 0"></a>`).join('')+'</div>'):''}${_recVerifBlock('recebimento',r.id)}</div>`).join('');
+      ${(r.fotos&&r.fotos.length)?('<div style="margin-top:6px"><div style="font-size:10px;color:var(--text-3);margin-bottom:3px"><i class="fas fa-magnifying-glass-plus"></i> Toque na foto p/ ampliar e conferir a NF</div>'+r.fotos.map(f=>`<img src="${f}" onclick="abrirFoto(this.src)" title="Clique para ampliar" style="height:118px;border-radius:7px;border:1px solid var(--border);margin:0 6px 2px 0;cursor:zoom-in;object-fit:cover;vertical-align:top">`).join('')+'</div>'):''}${_recVerifBlock('recebimento',r.id)}</div>`).join('');
   }
   else if(which==='higienizacao'){
     const inv=state.db.higienizacao||{}; const meses=Object.keys(inv).sort((a,b)=>b.localeCompare(a));
@@ -5553,6 +5634,7 @@ function renderFlaviaMenu(){
   html+=_menuCard('cadastros','fa-folder-open','Fornecedores, prestadores e cadastros','POP1 Rev04','Base dos registros','auto','#1F6F8B',null);
   html+=_menuCard('treinamentos','fa-chalkboard-user','Treinamentos da equipe','RE001/POP3','Admissão + anual','auto','#00897b',null);
   html+=_secHeader('Relatórios e rastreabilidade','fa-file-pdf','#e2732b');
+  html+=_menuCard('relprodrt','fa-industry','Relatório de produção do mês (PDF)','Pra lançar no MAPA','Mensal · até dia 10','mensal','#e2732b',null);
   html+=_menuCard('relmensal','fa-file-pdf','Relatório mensal oficial (PDF)','Imprimir e arquivar','Mensal','mensal','#e2732b',null);
   html+=_menuCard('rastreabilidade','fa-magnifying-glass-chart','Rastreabilidade — localizar lote','POP9','Quando precisar','auto','#1F6F8B',null);
   html+=_secHeader('Meus registros — quando ocorrer','fa-bolt','#a9561a');
@@ -6630,6 +6712,34 @@ function renderRelatorio(){
   document.getElementById('content').innerHTML=html;
 }
 
+// ── Relatório de produção do mês (painel da RT — pra lançar no MAPA) ──
+function _mesAnteriorYM(){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2); }
+function renderRelProducaoRT(){
+  if(!state.relProdMes) state.relProdMes=_mesAnteriorYM();
+  let html=_voltar()+modoBanner('Relatório de produção do mês');
+  html+=`<div style="font-size:12px;color:var(--text-2);line-height:1.6;margin:2px 2px 12px"><i class="fas fa-circle-info" style="color:var(--blue)"></i> É o mesmo relatório que o Guilherme te manda — total produzido e fracionado no mês (receitas + petiscos/mastigáveis), em tabela única. Escolha o mês e gere o PDF pra lançar no MAPA.</div>
+    <div class="card">
+      <div class="card-header"><span class="card-title"><i class="fas fa-calendar-alt"></i> Mês de referência</span></div>
+      <div class="field"><label>Mês</label><input type="month" id="relprod-mes" value="${state.relProdMes}" onchange="state.relProdMes=this.value"></div>
+      <button class="gen-btn" style="border-radius:10px;width:100%" onclick="gerarRelProducaoMes()"><i class="fas fa-file-pdf"></i> Gerar PDF — Relatório de produção do mês</button>
+    </div>
+    <div class="card" style="margin-top:12px;background:#fbf3e3;border:1px solid #ecd9ad">
+      <div style="font-size:12px;color:#8a5a12;line-height:1.6"><i class="fas fa-triangle-exclamation"></i> <b>Antes de lançar no MAPA (até o dia 10):</b> confirme com o Guilherme se toda a produção do mês já foi lançada no app. O que não estiver lançado não entra no relatório.</div>
+    </div>
+    <div class="card" style="margin-top:12px;background:var(--bg)">
+      <div style="font-size:11px;color:var(--text-3);line-height:1.6">Precisa do relatório mensal de BPF (fiscalização) ou de rastrear um lote? Use os cards de <b>Relatórios e rastreabilidade</b> no menu.</div>
+    </div>`;
+  document.getElementById('content').innerHTML=html;
+}
+function gerarRelProducaoMes(){
+  const ym=(document.getElementById('relprod-mes')&&document.getElementById('relprod-mes').value)||state.relProdMes;
+  if(!ym){ toast('⚠️ Escolha o mês'); return; }
+  const parts=ym.split('-'); const y=+parts[0], m=+parts[1];
+  if(!y||!m){ toast('⚠️ Mês inválido'); return; }
+  const de=ym+'-01'; const ate=ym+'-'+('0'+new Date(y,m,0).getDate()).slice(-2);
+  state.relPeriodo={de,ate};
+  gerarRelatorioPeriodo();
+}
 function mesExtenso(m){
   return ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'][m-1].toUpperCase();
 }
@@ -7471,7 +7581,7 @@ try{ history.replaceState(null,'',location.pathname+location.hash); }catch(e){}
 if (getCentral()) {
   state.driveToken='central';
   const _ab=document.getElementById('auth-btn'); if(_ab) _ab.className='auth-btn connected';
-  const _al=document.getElementById('auth-label'); if(_al){ let _id=''; try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); _id=m?('·'+m[1].slice(-5)):''; }catch(e){} _al.textContent='Central ✓'+_id; }
+  const _al=document.getElementById('auth-label'); if(_al){ let _pend=''; try{ _pend=localStorage.getItem('petnaturau-sync-pend')||''; }catch(e){} _al.textContent=(_pend?'⚠ não enviado':'Central ✓')+_centralSufixo()+'·'+APP_BUILD; }
   loadData();
 } else {
   const gotToken = checkAuthCallback();
