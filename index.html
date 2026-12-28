@@ -434,7 +434,11 @@ function uid() { return 'r'+Date.now()+Math.random().toString(36).slice(2,6); }
 
 // ── GOOGLE DRIVE AUTH ────────────────────────────────────
 function handleAuth() {
-  if (getCentral()) { const u=prompt('Central de dados (endereço do Apps Script). Apague o texto e dê OK para desconectar:', getCentral()); if(u!==null) setCentral(u); return; }
+  if (getCentral()) {
+    let pend=''; try{ pend=localStorage.getItem('petnaturau-sync-pend')||''; }catch(e){}
+    if(pend){ reenviarCentral(); return; }
+    const u=prompt('Central de dados (endereço do Apps Script). Apague o texto e dê OK para desconectar:', getCentral()); if(u!==null) setCentral(u); return;
+  }
   if (state.driveToken && state.driveToken !== 'local') {
     if (confirm('Desconectar do Google Drive?')) {
       state.driveToken = null; state.driveFileId = null;
@@ -483,7 +487,7 @@ function checkAuthCallback() {
 
 // ── DATA PERSISTENCE ─────────────────────────────────────
 // ── CENTRAL DE DADOS (Apps Script) — arquivo compartilhado ──
-const APP_BUILD='22dez-e';
+const APP_BUILD='28dez-a';
 function _centralSufixo(){ try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); return m?('·'+m[1].slice(-5)):''; }catch(e){ return ''; } }
 // Indicador de sincronização: 'ok' = subiu pra central · 'erro'/'pendente' = ainda só no aparelho
 function _setSync(st){
@@ -491,6 +495,13 @@ function _setSync(st){
   const al=document.getElementById('auth-label'); if(!al) return;
   if(st==='ok') al.textContent='Central ✓'+_centralSufixo()+'·'+APP_BUILD;
   else al.textContent='⚠ não enviado'+_centralSufixo()+'·'+APP_BUILD;
+}
+// Força o reenvio pra central (ao tocar na tarjinha ⚠, ou ao reconectar)
+async function reenviarCentral(){
+  if(!getCentral()){ toast('Sem central configurada.'); return; }
+  if(_dbVazio(state.db)){ toast('Nada pra reenviar neste aparelho.'); return; }
+  toast('🔄 Reenviando pra central…'); _setSync('pendente');
+  try{ await saveData(); }catch(e){ _setSync('erro'); toast('⚠️ Ainda sem internet — tenta de novo daqui a pouco.'); }
 }
 function getCentral(){ try{ return localStorage.getItem('petnaturau-central')||''; }catch(e){ return ''; } }
 function setCentral(url){ url=(url||'').trim(); try{ if(url) localStorage.setItem('petnaturau-central',url); else localStorage.removeItem('petnaturau-central'); }catch(e){} toast(url?'✅ Central conectada — recarregando…':'Central removida'); setTimeout(function(){ location.href=location.pathname; }, 500); }
@@ -545,6 +556,7 @@ async function loadData() {
       }
       // 🔗 União: recupera registros que ficaram só neste aparelho (não subiram à central por falha de conexão)
       let localDb2=null; try{ const raw=localStorage.getItem('petnaturau-db'); localDb2=raw?JSON.parse(raw):null; }catch(e){}
+      let pendPrev=''; try{ pendPrev=localStorage.getItem('petnaturau-sync-pend')||''; }catch(e){}
       let precisaReenviar=false;
       if(localDb2 && !_dbVazio(localDb2) && _temExtra(db, localDb2)){
         state.db=_deepUnion(db, localDb2); precisaReenviar=true;
@@ -553,7 +565,8 @@ async function loadData() {
       }
       try{ localStorage.setItem('petnaturau-db', JSON.stringify(state.db)); }catch(e){}
       ensureDbShape();
-      if(precisaReenviar){ render(); _carregarRecebimento(); _setSync('pendente');
+      // reenvia se há registro preso OU se ficou um aviso de "não enviado" pendente (reconexão limpa o aviso)
+      if(precisaReenviar || pendPrev){ render(); _carregarRecebimento(); _setSync('pendente');
         try{ await saveData(); }catch(e){} return; }
     }catch(e){
       const raw=localStorage.getItem('petnaturau-db'); state.db = raw?JSON.parse(raw):defaultDB();
