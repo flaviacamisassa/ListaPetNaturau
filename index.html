@@ -282,6 +282,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--green-dark); bac
 
 #etiqueta-print { display:none; }
 #croqui-print { display:none; }
+#sac-print { display:none; }
 #scan-overlay { position:fixed; inset:0; background:rgba(0,0,0,.92); z-index:400; display:flex; flex-direction:column; align-items:center; justify-content:center; }
 #scan-overlay video { width:92%; max-width:420px; border-radius:14px; }
 @media print {
@@ -291,10 +292,14 @@ input:focus, select:focus, textarea:focus { border-color: var(--green-dark); bac
   body.printing-etiqueta #etiqueta-print .el { font-size:11px; line-height:1.35; margin-top:1mm; }
   body.printing-etiqueta #etiqueta-print .eb { font-weight:bold; font-size:13px; }
 }
-@media print { body:not(.printing-etiqueta):not(.printing-croqui) { font-size: 11px; } .bottom-nav, .topbar, .no-print { display: none !important; } }
+@media print { body:not(.printing-etiqueta):not(.printing-croqui):not(.printing-sac) { font-size: 11px; } .bottom-nav, .topbar, .no-print { display: none !important; } }
 @media print {
   body.printing-croqui > *:not(#croqui-print) { display:none !important; }
   body.printing-croqui #croqui-print { display:block !important; }
+}
+@media print {
+  body.printing-sac > *:not(#sac-print) { display:none !important; }
+  body.printing-sac #sac-print { display:block !important; }
 }
 </style>
 </head>
@@ -487,7 +492,7 @@ function checkAuthCallback() {
 
 // ── DATA PERSISTENCE ─────────────────────────────────────
 // ── CENTRAL DE DADOS (Apps Script) — arquivo compartilhado ──
-const APP_BUILD='28dez-a';
+const APP_BUILD='28dez-c';
 function _centralSufixo(){ try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); return m?('·'+m[1].slice(-5)):''; }catch(e){ return ''; } }
 // Indicador de sincronização: 'ok' = subiu pra central · 'erro'/'pendente' = ainda só no aparelho
 function _setSync(st){
@@ -499,7 +504,7 @@ function _setSync(st){
 // Força o reenvio pra central (ao tocar na tarjinha ⚠, ou ao reconectar)
 async function reenviarCentral(){
   if(!getCentral()){ toast('Sem central configurada.'); return; }
-  if(_dbVazio(state.db)){ toast('Nada pra reenviar neste aparelho.'); return; }
+  if(_dbVazio(state.db)){ _setSync('ok'); toast('✅ Tudo certo — não havia nada pendente neste aparelho.'); return; }
   toast('🔄 Reenviando pra central…'); _setSync('pendente');
   try{ await saveData(); }catch(e){ _setSync('erro'); toast('⚠️ Ainda sem internet — tenta de novo daqui a pouco.'); }
 }
@@ -533,7 +538,7 @@ function _temExtra(cen, loc){ try{ return JSON.stringify(_deepUnion(cen,loc))!==
 function _dbVazio(db){ if(!db||typeof db!=='object') return true;
   const a=k=>Array.isArray(db[k])&&db[k].length; const o=k=>db[k]&&typeof db[k]==='object'&&Object.keys(db[k]).length;
   // conta TODOS os tipos de registro (qualquer um deles = não está vazio)
-  const arrays=['history','recebimentos','petiscosHistory','conduta','agua','aguaReg','pragas','iscas','manutencao','calibracoes','treinamentos','residuos','carnesCozidas','inspecaoPreOp','higienePessoal','prestadores','fornecedores','produtosLimpeza','planosAcao'];
+  const arrays=['history','recebimentos','petiscosHistory','conduta','agua','aguaReg','pragas','iscas','manutencao','calibracoes','treinamentos','residuos','carnesCozidas','inspecaoPreOp','higienePessoal','prestadores','fornecedores','produtosLimpeza','planosAcao','sac','dietasPersonalizadas'];
   const objs=['inventario','tempEquip','higienizacao','higNC','rt','assinaturas','verifPop','verifRec','carnesSexta'];
   for(let i=0;i<arrays.length;i++){ if(a(arrays[i])) return false; }
   for(let i=0;i<objs.length;i++){ if(o(objs[i])) return false; }
@@ -565,9 +570,11 @@ async function loadData() {
       }
       try{ localStorage.setItem('petnaturau-db', JSON.stringify(state.db)); }catch(e){}
       ensureDbShape();
-      // reenvia se há registro preso OU se ficou um aviso de "não enviado" pendente (reconexão limpa o aviso)
-      if(precisaReenviar || pendPrev){ render(); _carregarRecebimento(); _setSync('pendente');
+      // reenvia se há registro preso, ou se ficou um aviso pendente E ainda há dados pra confirmar
+      if(precisaReenviar || (pendPrev && !_dbVazio(state.db))){ render(); _carregarRecebimento(); _setSync('pendente');
         try{ await saveData(); }catch(e){} return; }
+      // aviso pendente mas não há nada a enviar deste aparelho → era falso alarme, limpa
+      if(pendPrev && _dbVazio(state.db)){ _setSync('ok'); }
     }catch(e){
       const raw=localStorage.getItem('petnaturau-db'); state.db = raw?JSON.parse(raw):defaultDB();
       toast('⚠️ Central indisponível — usando a última cópia deste aparelho');
@@ -729,6 +736,8 @@ function render() {
   if (state.page==='croquis') return renderCroquis();
   if (state.page==='dietanova') return renderDietaNova();
   if (state.page==='relprodrt') return renderRelProducaoRT();
+  if (state.page==='sac') return renderSAC();
+  if (state.page==='sacnova') return renderSACnova();
   if (state.role!=='fiscal' && (!getResp() || state.page==='identificacao')) return renderIdentificacao();
   if (state.role!=='fiscal' && state.page==='planos') return renderPlanos();
   if (state.role!=='fiscal' && state.page==='plano_novo') return renderPlanoForm();
@@ -5657,6 +5666,7 @@ function renderFlaviaMenu(){
   html+=_menuCard('rt_episEntrega','fa-helmet-safety','Entrega de EPIs','RE/POP3','A cada entrega','ocorrencia','#8e44ad',_rtStatus('episEntrega'));
   html+=_menuCard('rt_episFicha','fa-file-shield','Fichas técnicas dos EPIs','RE/POP3','Cadastro','ocorrencia','#8e44ad',_rtStatus('episFicha'));
   html+=_menuCard('rt_rastreab','fa-magnifying-glass-chart','Simulação de rastreabilidade','RE004/POP9','A cada simulação','ocorrencia','#8e44ad',_rtStatus('rastreab'));
+  (function(){ const nv=_sacs().filter(s=>!(((state.db.verifRec||{})['sac|'+s.id])||{}).resultado).length; html+=_menuCard('sac','fa-comment-dots','Reclamações — SAC (cliente)','RE006/POP9','Registrar · verificar · relatório','ocorrencia','#C0392B', nv?{k:'pend',label:nv+' a verificar'}:(_sacs().length?{k:'ok',label:'em dia'}:null)); })();
   html+=_menuCard('rt_naoConf','fa-triangle-exclamation','Não conformidades','RE007/POP9','Quando ocorrer','ocorrencia','#8e44ad',_rtStatus('naoConf'));
   html+=_menuCard('rt_recall','fa-rotate-left','Recolhimento / recall','RE005/POP9','Quando ocorrer','ocorrencia','#8e44ad',_rtStatus('recall'));
   html+=_secHeader('Meus registros — anual / periódico','fa-calendar-check','#1F6F8B');
@@ -5940,6 +5950,9 @@ function gerarRelatorioMensalOficial(){
   // Planos de ação abertos
   sec('17 · Planos de ação em aberto');
   tbl(['Origem','Status','Prazo'], (state.db.planosAcao||[]).filter(p=>p.status!=='concluido'&&p.status!=='Concluída').map(p=>[(p.origem||p.oque||'—').slice(0,40),(p.status||'aberto'),fmtD(p.quando||p.prazo)]));
+  // SAC — reclamações de cliente (RE006/POP9)
+  sec('18 · Reclamações de cliente — SAC (RE006/POP9)');
+  tbl(['N°','Data','Cliente','Produto/Lote','Natureza','Disposição','Verif. RT'], (state.db.sac||[]).filter(s=>inMes(s.aberturaData)).map(s=>{ const v=((state.db.verifRec||{})['sac|'+s.id])||{}; return ['SAC '+s.num, fmtD(s.aberturaData), (s.nome||'—').slice(0,18), ((s.produto||'—')+(s.lote?(' / '+s.lote):'')).slice(0,20), _sacNatTxt(s).slice(0,22), (({procede:'Procede',naoprocede:'Não procede'})[s.disposicao]||'—'), (({conforme:'Conforme',naoconforme:'Não conf.'})[v.resultado]||'—')]; }), 'Sem reclamações no mês.');
   // Assinatura
   if(y>250){ doc.addPage(); y=16; head(); }
   y+=6; doc.setDrawColor(150); doc.line(L, y+12, L+70, y+12); doc.setFontSize(8); doc.setFont('helvetica','normal'); doc.text(RT_NOME, L, y+16); doc.text('Responsável Técnica · '+RT_CRMV, L, y+20);
@@ -7382,6 +7395,134 @@ function imprimirCroqui(id){ const d=_dietas().find(x=>x.id===id); if(!d) return
   box=document.createElement('div'); box.id='croqui-print'; box.innerHTML=_croquiHTML(d); document.body.appendChild(box);
   document.body.classList.add('printing-croqui');
   setTimeout(()=>{ try{ window.print(); }catch(e){} setTimeout(()=>document.body.classList.remove('printing-croqui'),500); }, 300);
+}
+// ════════ SAC — RECLAMAÇÕES / ATENDIMENTO AO CONSUMIDOR (RE006.POP9) ════════
+const _SAC_RT = "Lorian Ferreira — Zootecnista · CRMV-SP 03686/Z";
+const _SAC_NAT = [['cor','Alteração de cor'],['sabor','Alteração do sabor'],['textura','Mudanças nas características de textura'],['embalagem','Violação da embalagem'],['outros','Outros']];
+function _sacs(){ if(!state.db.sac) state.db.sac=[]; return state.db.sac; }
+function _sacProx(){ if(!state.db.config) state.db.config={}; return (parseInt(state.db.config.sacSeq)||10)+1; }
+function novoSAC(){ state.sacEdit={ aberturaData:state.today.date, natureza:[], fotos:[], disposicao:'', acompanhamento:'', esclarecimento:'' }; state.sacEditId=null; navigate('sacnova'); }
+function editSAC(id){ const s=_sacs().find(x=>x.id===id); if(!s) return; state.sacEdit=JSON.parse(JSON.stringify(s)); if(!state.sacEdit.fotos) state.sacEdit.fotos=[]; if(!state.sacEdit.natureza) state.sacEdit.natureza=[]; state.sacEditId=id; navigate('sacnova'); }
+function setSAC(k,v){ if(!state.sacEdit) state.sacEdit={}; state.sacEdit[k]=v; }
+function sacToggleNat(k){ if(!state.sacEdit.natureza) state.sacEdit.natureza=[]; const i=state.sacEdit.natureza.indexOf(k); if(i>=0) state.sacEdit.natureza.splice(i,1); else state.sacEdit.natureza.push(k); render(); }
+function sacFoto(input){ const f=input.files&&input.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=ev=>{ const img=new Image(); img.onload=()=>{ const max=1100; let w=img.width,h=img.height; if(w>max||h>max){ if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;} } const c=document.createElement('canvas'); c.width=w;c.height=h; c.getContext('2d').drawImage(img,0,0,w,h); if(!state.sacEdit.fotos) state.sacEdit.fotos=[]; state.sacEdit.fotos.push(c.toDataURL('image/jpeg',0.6)); render(); }; img.src=ev.target.result; }; rd.readAsDataURL(f); }
+function sacRemFoto(i){ if(state.sacEdit.fotos) state.sacEdit.fotos.splice(i,1); render(); }
+function salvarSAC(){
+  const e=state.sacEdit||{};
+  if(!(e.nome||'').trim()){ toast('⚠️ Informe o nome do reclamante'); return; }
+  if(!(e.produto||'').trim() && !(e.motivo||'').trim()){ toast('⚠️ Informe o produto ou o motivo do contato'); return; }
+  const campos={ aberturaData:e.aberturaData||state.today.date, nome:(e.nome||'').trim(), endereco:(e.endereco||'').trim(), bairro:(e.bairro||'').trim(), tel:(e.tel||'').trim(), cidade:(e.cidade||'').trim(), email:(e.email||'').trim(), motivo:(e.motivo||'').trim(),
+    produto:(e.produto||'').trim(), lote:(e.lote||'').trim(), fab:e.fab||'', validade:e.validade||'', localCompra:(e.localCompra||'').trim(), conservacao:(e.conservacao||'').trim(),
+    natureza:(e.natureza||[]).slice(), naturezaOutros:(e.naturezaOutros||'').trim(), descricaoNC:(e.descricaoNC||'').trim(), disposicao:e.disposicao||'',
+    analiseCausas:(e.analiseCausas||'').trim(), fotos:(e.fotos||[]).filter(Boolean), acoesPreventivas:(e.acoesPreventivas||'').trim(),
+    acoesCorretivas:(e.acoesCorretivas||'').trim(), acompanhamento:e.acompanhamento||'', esclarecimento:e.esclarecimento||'', esclarecimentoData:e.esclarecimentoData||'' };
+  if(state.sacEditId){
+    const s=_sacs().find(x=>x.id===state.sacEditId); if(s){ const antes={}; Object.keys(campos).forEach(k=>{ antes[k]=s[k]; s[k]=campos[k]; });
+      s._edicoes=s._edicoes||[]; s._edicoes.push({quem:getResp()||'', quando:new Date().toLocaleString('pt-BR')}); s.savedAt=new Date().toLocaleString('pt-BR');
+      logAudit('editou SAC '+s.num, s.nome); }
+  } else {
+    const num=_sacProx(); state.db.config.sacSeq=num;
+    _sacs().push(Object.assign({ id:'sac'+Date.now(), num, status:'aberto', criadoPor:getResp()||'', criadoEm:new Date().toLocaleString('pt-BR'), savedAt:new Date().toLocaleString('pt-BR') }, campos));
+    logAudit('nova reclamação SAC '+num, campos.nome+' — '+(campos.produto||campos.motivo));
+  }
+  state.sacEdit=null; state.sacEditId=null; saveData(); toast('✅ SAC salvo'); navigate('sac');
+}
+function _sacNatTxt(s){ const arr=(s.natureza||[]).map(k=>{ const o=_SAC_NAT.find(x=>x[0]===k); return o?(k==='outros'&&s.naturezaOutros?('Outros: '+s.naturezaOutros):o[1]):k; }); return arr.length?arr.join(' · '):'—'; }
+function renderSACnova(){
+  const e=state.sacEdit||{natureza:[],fotos:[]};
+  const editing=!!state.sacEditId;
+  const tgl=(k,val,lbl)=>`<button class="btn btn-sm" style="${e[k]===val?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="setSAC('${k}','${val}');render()">${lbl}</button>`;
+  let html=_voltar()+_regHeader(editing?('Editar SAC '+(state.sacEditId?_sacs().find(x=>x.id===state.sacEditId).num:'')):('Nova reclamação — SAC '+_sacProx()),'RE006.POP9 · Atendimento ao consumidor','Reclamação / sugestão','#C0392B',null);
+  // reclamante
+  html+=`<div class="card"><div style="font-weight:800;font-size:13px;margin-bottom:6px"><i class="fas fa-user"></i> Dados do reclamante</div>
+    <div class="field"><label>Data de abertura do SAC</label><input type="date" value="${_esc(e.aberturaData||state.today.date)}" onchange="setSAC('aberturaData',this.value)"></div>
+    <div class="field"><label>Nome do reclamante</label><input type="text" value="${_esc(e.nome||'')}" oninput="setSAC('nome',this.value)" placeholder="Ex: Amanda Cristina"></div>
+    <div class="row2"><div class="field"><label>Telefone</label><input type="text" value="${_esc(e.tel||'')}" oninput="setSAC('tel',this.value)"></div><div class="field"><label>E-mail</label><input type="text" value="${_esc(e.email||'')}" oninput="setSAC('email',this.value)"></div></div>
+    <div class="field"><label>Endereço</label><input type="text" value="${_esc(e.endereco||'')}" oninput="setSAC('endereco',this.value)"></div>
+    <div class="row2"><div class="field"><label>Bairro</label><input type="text" value="${_esc(e.bairro||'')}" oninput="setSAC('bairro',this.value)"></div><div class="field"><label>Cidade</label><input type="text" value="${_esc(e.cidade||'')}" oninput="setSAC('cidade',this.value)"></div></div>
+    <div class="field" style="margin-bottom:0"><label>Motivo do contato</label><input type="text" value="${_esc(e.motivo||'')}" oninput="setSAC('motivo',this.value)" placeholder="Ex: achou o petisco sem crocância"></div></div>`;
+  // produto
+  html+=`<div class="card"><div style="font-weight:800;font-size:13px;margin-bottom:6px"><i class="fas fa-box"></i> Informações do produto</div>
+    <div class="field"><label>Produto</label><input type="text" value="${_esc(e.produto||'')}" oninput="setSAC('produto',this.value)" placeholder="Ex: Petisco de Porco"></div>
+    <div class="field"><label>Lote</label><input type="text" value="${_esc(e.lote||'')}" oninput="setSAC('lote',this.value)" placeholder="Ex: 20260904"></div>
+    <div class="row2"><div class="field"><label>Fabricação</label><input type="date" value="${_esc(e.fab||'')}" onchange="setSAC('fab',this.value)"></div><div class="field"><label>Validade</label><input type="date" value="${_esc(e.validade||'')}" onchange="setSAC('validade',this.value)"></div></div>
+    <div class="field"><label>Local da compra</label><input type="text" value="${_esc(e.localCompra||'')}" oninput="setSAC('localCompra',this.value)" placeholder="Ex: Loja Online"></div>
+    <div class="field" style="margin-bottom:0"><label>Informações de conservação</label><input type="text" value="${_esc(e.conservacao||'')}" oninput="setSAC('conservacao',this.value)"></div></div>`;
+  // natureza + disposicao
+  html+=`<div class="card"><div style="font-weight:800;font-size:13px;margin-bottom:6px"><i class="fas fa-triangle-exclamation"></i> Natureza da reclamação</div>
+    <div style="display:flex;flex-direction:column;gap:5px">${_SAC_NAT.map(([k,l])=>`<button class="btn btn-sm" style="justify-content:flex-start;text-align:left;${(e.natureza||[]).indexOf(k)>=0?'background:#fdecea;border-color:#C0392B;color:#C0392B;font-weight:700':''}" onclick="sacToggleNat('${k}')"><i class="fas ${(e.natureza||[]).indexOf(k)>=0?'fa-square-check':'fa-square'}"></i> ${l}</button>`).join('')}</div>
+    ${(e.natureza||[]).indexOf('outros')>=0?`<div class="field" style="margin-top:6px"><label>Qual (outros)</label><input type="text" value="${_esc(e.naturezaOutros||'')}" oninput="setSAC('naturezaOutros',this.value)"></div>`:''}
+    <div class="field" style="margin-top:8px"><label>Descrição da não conformidade</label><textarea rows="3" oninput="setSAC('descricaoNC',this.value)" style="width:100%">${_esc(e.descricaoNC||'')}</textarea></div>
+    <div style="font-weight:700;font-size:12px;margin:2px 0 4px">Disposição da reclamação</div>
+    <div style="display:flex;gap:6px">${tgl('disposicao','procede','Procede')}${tgl('disposicao','naoprocede','Não procede tecnicamente')}</div></div>`;
+  // analise + fotos + preventivas
+  html+=`<div class="card"><div style="font-weight:800;font-size:13px;margin-bottom:6px"><i class="fas fa-magnifying-glass"></i> Análise das causas</div>
+    <div class="field"><label>Análise das causas</label><textarea rows="4" oninput="setSAC('analiseCausas',this.value)" style="width:100%" placeholder="O que foi apurado, histórico de SACs do mesmo lote, análise sensorial, etc.">${_esc(e.analiseCausas||'')}</textarea></div>
+    <div style="font-weight:700;font-size:12px;margin-bottom:4px">Fotos / evidências</div>
+    <div>${(e.fotos||[]).map((f,i)=>`<span style="position:relative;display:inline-block;margin:0 6px 6px 0"><img src="${f}" onclick="abrirFoto(this.src)" style="height:92px;border-radius:7px;border:1px solid var(--border);cursor:zoom-in;object-fit:cover;vertical-align:top"><button class="btn btn-icon btn-sm btn-danger" style="position:absolute;top:-6px;right:-6px;padding:2px 6px" onclick="sacRemFoto(${i})"><i class="fas fa-times"></i></button></span>`).join('')||'<span style="font-size:11px;color:var(--text-3)">Nenhuma foto ainda.</span>'}</div>
+    <label class="btn btn-sm" style="margin-top:6px"><i class="fas fa-camera"></i> Adicionar foto<input type="file" accept="image/*" style="display:none" onchange="sacFoto(this)"></label>
+    <div class="field" style="margin-top:10px;margin-bottom:0"><label>Ações preventivas</label><textarea rows="2" oninput="setSAC('acoesPreventivas',this.value)" style="width:100%" placeholder="N/A se não houver">${_esc(e.acoesPreventivas||'')}</textarea></div></div>`;
+  // acoes corretivas + acompanhamento
+  html+=`<div class="card"><div style="font-weight:800;font-size:13px;margin-bottom:6px"><i class="fas fa-screwdriver-wrench"></i> Ações corretivas</div>
+    <div class="field"><label>Ações corretivas</label><textarea rows="3" oninput="setSAC('acoesCorretivas',this.value)" style="width:100%">${_esc(e.acoesCorretivas||'')}</textarea></div>
+    <div style="font-weight:700;font-size:12px;margin:2px 0 4px">Acompanhamento da ação</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${tgl('acompanhamento','programada','Programada')}${tgl('acompanhamento','realizada','Realizada')}${tgl('acompanhamento','reprogramada','Reprogramada')}</div>
+    <div style="font-weight:700;font-size:12px;margin:10px 0 4px">Esclarecimentos ao cliente</div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${tgl('esclarecimento','sim','Sim')}${tgl('esclarecimento','nao','Não')}<input type="date" value="${_esc(e.esclarecimentoData||'')}" onchange="setSAC('esclarecimentoData',this.value)" style="width:auto"></div>
+    <button class="btn btn-primary btn-full" style="margin-top:12px;background:#C0392B;border-color:#C0392B" onclick="salvarSAC()"><i class="fas fa-save"></i> ${editing?'Salvar alterações':'Salvar SAC'}</button></div>`;
+  document.getElementById('content').innerHTML=html;
+}
+function renderSAC(){
+  const isRT=(state.role==='lorian');
+  const arr=_sacs().slice().sort((a,b)=>(b.num||0)-(a.num||0));
+  let html=_voltar()+_regHeader('Reclamações — SAC','RE006.POP9 · Atendimento ao consumidor','Registrar · verificar RT · relatório','#C0392B',null);
+  html+=`<button class="btn btn-primary btn-full" style="margin-bottom:12px;background:#C0392B;border-color:#C0392B" onclick="novoSAC()"><i class="fas fa-plus"></i> Nova reclamação (SAC)</button>`;
+  if(!arr.length){ html+=`<div class="empty"><i class="fas fa-comment-dots"></i><p>Nenhuma reclamação registrada ainda.</p></div>`; document.getElementById('content').innerHTML=html; return; }
+  const disp={procede:['Procede','#C0392B'],naoprocede:['Não procede','#1e8a3c']};
+  html+=arr.map(s=>{ const d=disp[s.disposicao]; return `<div class="pkt-section" style="padding:12px 13px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div><b style="font-size:14px">SAC ${s.num} — ${_esc(s.nome)}</b><div style="font-size:11px;color:var(--text-2)">${_esc(s.produto)||'—'}${s.lote?(' · Lote '+_esc(s.lote)):''} · ${fmtD(s.aberturaData)}</div><div style="font-size:11px;color:var(--text-3)">${_esc(_sacNatTxt(s))}</div></div>${d?`<span style="font-size:9px;font-weight:800;color:${d[1]};background:${d[1]}14;border:1px solid ${d[1]};padding:3px 8px;border-radius:10px;white-space:nowrap">${d[0]}</span>`:''}</div>
+    <div style="font-size:10px;color:var(--text-3);margin-top:3px">por ${_esc(s.criadoPor||'—')} · ${_esc(s.criadoEm||'')}${(s._edicoes&&s._edicoes.length)?(' · editado '+s._edicoes.length+'×'):''}</div>
+    ${(s.fotos&&s.fotos.length)?('<div style="margin-top:6px">'+s.fotos.map(f=>`<img src="${f}" onclick="abrirFoto(this.src)" title="Clique para ampliar" style="height:84px;border-radius:7px;border:1px solid var(--border);margin:0 6px 2px 0;cursor:zoom-in;object-fit:cover;vertical-align:top">`).join('')+'</div>'):''}
+    <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="imprimirSAC('${s.id}')"><i class="fas fa-print"></i> Ver/Imprimir relatório</button><button class="btn btn-sm" onclick="editSAC('${s.id}')"><i class="fas fa-pen"></i> Editar</button></div>
+    ${_recVerifBlock('sac',s.id)}</div>`; }).join('');
+  document.getElementById('content').innerHTML=html;
+}
+function _sacHdr(s,pag){ return `<table class="shdr"><tr><td class="slogo" rowspan="3"><img src="${_BRAND_LOGO_SRC()}"></td><td class="stit" rowspan="3"><b>PET NATURAU</b></td><td class="sref" colspan="2"><b>RE006.POP9 — Relatório de Atendimento a Reclamação e Sugestão</b></td></tr><tr><td colspan="2">Estabelecido em: Maio/2024</td></tr><tr><td>Revisão: 00</td><td>Página ${pag} de 3</td></tr></table>`; }
+function _sacBox(tit,inner){ return `<div class="sbx"><div class="sbt">${tit}</div><div class="sbc">${inner}</div></div>`; }
+function _sacHTML(s){
+  const v=((state.db.verifRec||{})['sac|'+s.id])||{};
+  const lin=t=>_esc(t||'').replace(/\n/g,'<br>');
+  const chk=(cond)=>cond?'( X )':'(&nbsp;&nbsp;&nbsp;)';
+  const nat=_SAC_NAT.map(([k,l])=>`${l==='Outros'?('Outros'+(s.naturezaOutros?(': '+_esc(s.naturezaOutros)):'')):l} ${chk((s.natureza||[]).indexOf(k)>=0)}`).join('<br>');
+  const assin = v.resultado?`<br><br><div style="width:260px;border-top:1px solid #000;padding-top:2px">${_esc(v.verificador||_SAC_RT.split(' — ')[0])}</div>${_SAC_RT.split(' — ')[1]||''}<div style="font-size:8pt;color:#555">Verificação RT: <b style="color:${v.resultado==='conforme'?'#1e7a33':'#C0392B'}">${_verifLabel(v.resultado)}</b> em ${fmtD(v.data)}${v.obs?(' — '+_esc(v.obs)):''}</div>`
+    : `<br><br><div style="width:260px;border-top:1px solid #000;padding-top:2px">${_SAC_RT.split(' — ')[0]}</div>${_SAC_RT.split(' — ')[1]||''}<div style="font-size:8pt;color:#999">(aguardando verificação da RT)</div>`;
+  const fotos=(s.fotos||[]).map(f=>`<div style="text-align:center;margin:8px 0"><img src="${f}" style="max-width:62%;max-height:240px;border:1px solid #999"><div style="font-size:8.5pt;color:#444">Evidência — SAC ${s.num}</div></div>`).join('');
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:10.5pt;color:#111;line-height:1.3">
+    <style>.shdr{width:100%;border-collapse:collapse;margin-bottom:9px}.shdr td{border:1px solid #000;padding:4px 6px;font-size:8.5pt;vertical-align:middle;text-align:center}.shdr td.slogo{width:96px}.shdr td.slogo img{width:82px}.shdr td.stit{font-size:12pt;width:150px}
+    .sbx{border:1px solid #000;margin-bottom:7px}.sbt{background:#e9e9e9;font-weight:bold;font-size:9.5pt;padding:3px 7px;border-bottom:1px solid #000}.sbc{padding:5px 7px;font-size:9.5pt}.srow{display:flex;flex-wrap:wrap;gap:3px 26px}.srow div{min-width:0}.spb{page-break-before:always}</style>
+    ${_sacHdr(s,1)}
+    <div style="text-align:right;margin-bottom:6px"><span style="border:1px solid #000;padding:3px 10px;font-weight:bold">N° SAC: ${s.num}</span></div>
+    ${_sacBox('Data de abertura do SAC: '+fmtD(s.aberturaData),'')}
+    ${_sacBox('Dados do Reclamante',`<div class="srow"><div><b>Nome:</b> ${_esc(s.nome)}</div><div><b>Tel:</b> ${_esc(s.tel)||'—'}</div><div><b>E-mail:</b> ${_esc(s.email)||'—'}</div><div><b>Endereço:</b> ${_esc(s.endereco)||'—'}</div><div><b>Bairro:</b> ${_esc(s.bairro)||'—'}</div><div><b>Cidade:</b> ${_esc(s.cidade)||'—'}</div></div><div style="margin-top:3px"><b>Motivo do contato:</b> ${_esc(s.motivo)||'—'}</div>`)}
+    ${_sacBox('Informações do Produto',`<div class="srow"><div><b>Produto:</b> ${_esc(s.produto)||'—'}</div><div><b>Lote:</b> ${_esc(s.lote)||'—'}</div><div><b>Fabricação:</b> ${s.fab?fmtD(s.fab):'—'}</div><div><b>Validade:</b> ${s.validade?fmtD(s.validade):'—'}</div><div><b>Local da compra:</b> ${_esc(s.localCompra)||'—'}</div></div><div style="margin-top:3px"><b>Conservação:</b> ${_esc(s.conservacao)||'—'}</div>`)}
+    ${_sacBox('Natureza da reclamação',nat)}
+    ${_sacBox('Descrição da não conformidade',lin(s.descricaoNC)||'—')}
+    ${_sacBox('Disposição da reclamação','Procede '+chk(s.disposicao==='procede')+' &nbsp;&nbsp;&nbsp; Não procede tecnicamente '+chk(s.disposicao==='naoprocede'))}
+    <div class="spb"></div>${_sacHdr(s,2)}
+    ${_sacBox('Análise das causas',(lin(s.analiseCausas)||'—')+fotos)}
+    ${_sacBox('Ações preventivas',lin(s.acoesPreventivas)||'N/A')}
+    <div class="spb"></div>${_sacHdr(s,3)}
+    ${_sacBox('Ações corretivas',lin(s.acoesCorretivas)||'—')}
+    ${_sacBox('Acompanhamento da Ação Corretiva/Preventiva','Programada '+chk(s.acompanhamento==='programada')+'<br>Realizada '+chk(s.acompanhamento==='realizada')+'<br>Reprogramada '+chk(s.acompanhamento==='reprogramada'))}
+    ${_sacBox('Esclarecimentos ao cliente','Sim '+chk(s.esclarecimento==='sim')+' &nbsp; Não '+chk(s.esclarecimento==='nao')+' &nbsp;&nbsp; Data: '+(s.esclarecimentoData?fmtD(s.esclarecimentoData):'—'))}
+    <div style="margin-top:20px">${_dataExtenso()}${assin}</div>
+  </div>`;
+}
+function imprimirSAC(id){ const s=_sacs().find(x=>x.id===id); if(!s) return;
+  let box=document.getElementById('sac-print'); if(box) box.remove();
+  box=document.createElement('div'); box.id='sac-print'; box.innerHTML=_sacHTML(s); document.body.appendChild(box);
+  document.body.classList.add('printing-sac');
+  setTimeout(()=>{ try{ window.print(); }catch(e){} setTimeout(()=>document.body.classList.remove('printing-sac'),500); }, 300);
 }
 function imprimirEtiqueta(qrText, linhas){
   const url=_qrDataURL(qrText, 6); if(!url){ toast('⚠️ Gerador de QR não carregou'); return; }
