@@ -493,7 +493,7 @@ function checkAuthCallback() {
 
 // ── DATA PERSISTENCE ─────────────────────────────────────
 // ── CENTRAL DE DADOS (Apps Script) — arquivo compartilhado ──
-const APP_BUILD='28dez-k';
+const APP_BUILD='28dez-l';
 function _centralSufixo(){ try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); return m?('·'+m[1].slice(-5)):''; }catch(e){ return ''; } }
 // Indicador de sincronização: 'ok' = subiu pra central · 'erro'/'pendente' = ainda só no aparelho
 function _setSync(st){
@@ -3189,6 +3189,7 @@ function mesAnoKey(dateStr){
   return `${y}-${m}`;
 }
 
+function setHistBusca(v){ state.histBusca=v; render(); const el=document.getElementById('hist-busca'); if(el){ el.focus(); try{ el.setSelectionRange(el.value.length,el.value.length); }catch(e){} } }
 function renderHistorico(){
   const history=state.db.history||[];
   const petHistory=state.db.petiscosHistory||[];
@@ -3199,8 +3200,17 @@ function renderHistorico(){
 
   // ── SEÇÃO 1: RECEITAS — agrupado por mês, recolhível ──
   html+=`<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--green-dark);margin-bottom:8px"><i class="fas fa-clipboard-list"></i> Produção de Receitas</div>`;
+  // 🔎 busca por cliente / pet
+  html+=`<div style="position:relative;margin-bottom:10px"><i class="fas fa-magnifying-glass" style="position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--text-3);font-size:13px"></i><input id="hist-busca" type="text" autocomplete="off" placeholder="Buscar produção por cliente/pet (ex: Rambo)" value="${_esc(state.histBusca||'')}" oninput="setHistBusca(this.value)" style="width:100%;padding:9px 32px;border:1px solid var(--border);border-radius:10px;font-size:14px">${(state.histBusca||'')?`<button onclick="setHistBusca('')" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-3);cursor:pointer;font-size:14px"><i class="fas fa-xmark"></i></button>`:''}</div>`;
+  const _histQ=_bNorm(state.histBusca||'').trim();
   if(!history.length){
     html+=`<div class="empty"><i class="fas fa-history"></i><p>Nenhuma produção registrada ainda.</p></div>`;
+  } else if(_histQ){
+    const hits=history.filter(h=>(h.recipes||[]).some(rn=>_bNorm(rn).indexOf(_histQ)>=0)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+    if(!hits.length){ html+=`<div class="empty"><i class="fas fa-search"></i><p>Nenhuma produção para "<b>${_esc(state.histBusca)}</b>".</p><p style="font-size:11px;color:var(--text-3)">Busque pelo nome do pet ou do tutor.</p></div>`; }
+    else { html+=`<div style="font-size:11px;color:var(--text-3);margin-bottom:6px"><b>${hits.length}</b> dia(s) em que "${_esc(state.histBusca)}" foi produzido:</div>`;
+      html+=hits.map(h=>{ const match=(h.recipes||[]).filter(rn=>_bNorm(rn).indexOf(_histQ)>=0);
+        return `<div class="history-item" style="margin-bottom:6px;cursor:pointer" onclick="viewHistDetail('${h.id}')"><div style="flex:1"><div class="hi-date">${h.dateStr||h.date}</div><div class="hi-meta" style="color:#2e7d32">${match.slice(0,4).map(_esc).join(' · ')}${match.length>4?(' +'+(match.length-4)):''}</div></div><div class="hi-kg">${h.totalKg} kg</div></div>`; }).join(''); }
   } else {
     const byMonth={};
     history.forEach(h=>{
@@ -3506,12 +3516,17 @@ function _tempProteinaDaSemana(nome, prodDate){
   });
   return best||{};
 }
+// Só produtos CÁRNEOS pedem temperatura de cozimento (carnes, aves, peixe, vísceras). Ovo/laticínio/legume/arroz não.
+function _ehCarne(nome){ const n=_bNorm(nome);
+  if(/\bovo|cottage|ricota|queijo|mussarela|parmes|iogurte|\bleite|whey|requeij/.test(n)) return false;
+  return /carne|\bboi\b|bovin|patinho|acem|musculo|lagarto|lombo|coracao|figado|lingua|\bfile\b|mo[ií]d|moc?oto|pulmao|traqueia|tendao|bucho|tripa|dobradinha|frango|galinha|sobrecox|\bcoxa\b|peito|moela|pernil|\bsuin|porco|orelha|\bpato\b|\bperu\b|tilapia|lambari|peixe|pescado|salmao|sardinha|cordeiro|carneiro|coelho/.test(n);
+}
 function fillComidaTemps(id){
   const h=(state.db.history||[]).find(x=>x.id===id); if(!h) return;
   const mp=computeMP(h.selected||{});
-  const prot=mp.filter(e=>e.cat==='proteina');
-  const veg=mp.filter(e=>e.cat==='vegetal');
-  if(!prot.length&&!veg.length){ toast('Sem matérias-primas para medir nesse dia'); return; }
+  const prot=mp.filter(e=>_ehCarne(e.name));   // só produtos cárneos
+  const veg=[];                                 // legumes/arroz/vegetais não pedem mais temperatura
+  if(!prot.length){ toast('Sem produto cárneo pra medir temperatura nesse dia'); return; }
   if(!h.temps) h.temps={};
   const protRow=e=>{
     const fl=fifoLookup(e.name); const nm=e.name.replace(/'/g,"\\'");
@@ -3537,10 +3552,9 @@ function fillComidaTemps(id){
     </div>`; };
   const _sec=(t)=>`<div style="font-size:11px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--text-2);margin:12px 0 4px">${t}</div>`;
   let body='';
-  if(prot.length){ body+=_sec('Proteínas (cozidas na sexta)')+prot.map(protRow).join(''); }
-  if(veg.length){ body+=_sec('Arroz, legumes, vegetais e tubérculos')+veg.map(vegRow).join(''); }
+  if(prot.length){ body+=_sec('Produtos cárneos — temperatura de cozimento')+prot.map(protRow).join(''); }
   openModal(`<div class="modal-title">Temperaturas — ${h.dateStr||h.date} <button class="btn btn-sm" onclick="closeModal()">✕</button></div>
-    <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">As <b>proteínas</b> já vêm com a temperatura do <b>cozimento da sexta</b> (altere se houve cozimento pontual). <b>Arroz, legumes, vegetais e tubérculos</b> você mede. <b>Óleo, suplementos e temperos</b> não entram. Marca/lote/fornecedor/NF vêm do recebimento (FIFO).</div>
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:8px">Temperatura de cozimento <b>só dos produtos cárneos</b> (mín. 74°C) — carnes, aves, peixe e vísceras já vêm com a temperatura do cozimento da sexta (altere se houve cozimento pontual). <b>Legume, verdura, arroz, carboidrato, óleo, suplementos e temperos não precisam.</b> Marca/lote/fornecedor/NF vêm do recebimento (FIFO).</div>
     ${body}
     <button class="btn btn-primary btn-full" style="margin-top:12px" onclick="saveComidaTemps('${id}')"><i class="fas fa-save"></i> Salvar temperaturas</button>`);
 }
