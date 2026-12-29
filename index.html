@@ -493,7 +493,7 @@ function checkAuthCallback() {
 
 // ── DATA PERSISTENCE ─────────────────────────────────────
 // ── CENTRAL DE DADOS (Apps Script) — arquivo compartilhado ──
-const APP_BUILD='28dez-g';
+const APP_BUILD='28dez-j';
 function _centralSufixo(){ try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); return m?('·'+m[1].slice(-5)):''; }catch(e){ return ''; } }
 // Indicador de sincronização: 'ok' = subiu pra central · 'erro'/'pendente' = ainda só no aparelho
 function _setSync(st){
@@ -627,24 +627,18 @@ async function loadData() {
       const txt=await res.text(); let r; try{ r=JSON.parse(txt); }catch(e){ throw new Error('resposta inválida'); }
       const db=(r && r.ok && r.db)?r.db:r;
       if(!db || typeof db!=='object') throw new Error('resposta vazia');
-      if(_dbVazio(db)){
-        let localDb=null; try{ const raw=localStorage.getItem('petnaturau-db'); localDb=raw?JSON.parse(raw):null; }catch(e){}
-        if(localDb && !_dbVazio(localDb) && confirm('A central de dados está vazia. Enviar os dados que já existem NESTE aparelho para a central (migração inicial)?')){
-          state.db=localDb; ensureDbShape(); await saveData(); render(); _carregarRecebimento(); return;
-        }
-      }
-      // 🔗 União: recupera registros que ficaram só neste aparelho (não subiram à central por falha de conexão)
-      let localDb2=null; try{ const raw=localStorage.getItem('petnaturau-db'); localDb2=raw?JSON.parse(raw):null; }catch(e){}
       let pendPrev=''; try{ pendPrev=localStorage.getItem('petnaturau-sync-pend')||''; }catch(e){}
-      let precisaReenviar=false;
-      if(localDb2 && !_dbVazio(localDb2) && _temExtra(db, localDb2)){
-        state.db=_deepUnion(db, localDb2); precisaReenviar=true;
-      } else {
-        state.db=db;
-      }
-      try{ localStorage.setItem('petnaturau-db', JSON.stringify(state.db)); }catch(e){}
+      // 🔗 base = TUDO que já existe (memória deste app + aparelho). Une a central nela → nunca perde uma
+      // edição recente por causa de sync concorrente/sem sinal (a memória sempre tem o lançamento mais novo).
+      let base={};
+      try{ if(state.db && typeof state.db==='object') base=_deepUnion(base, state.db); }catch(e){}
+      try{ const raw=localStorage.getItem('petnaturau-db'); if(raw){ const l=JSON.parse(raw); if(l&&typeof l==='object') base=_deepUnion(base, l); } }catch(e){}
+      const temBase=!_dbVazio(base);
+      const precisaReenviar = temBase && _temExtra(db, base);
+      state.db = temBase ? _deepUnion(db, base) : db;
+      state.db = _persistDb(state.db);  // gravação monótona: nunca grava menos do que já está no aparelho
       ensureDbShape();
-      // reenvia se há registro preso, ou se ficou um aviso pendente E ainda há dados pra confirmar
+      // há registro preso neste aparelho (ou aviso pendente) → reenvia pra central
       if(precisaReenviar || (pendPrev && !_dbVazio(state.db))){ render(); _carregarRecebimento(); _setSync('pendente');
         try{ await saveData(); }catch(e){} return; }
       // aviso pendente mas não há nada a enviar deste aparelho → era falso alarme, limpa
@@ -739,6 +733,14 @@ function ensureDbShape(){
   if(!state.db.carnesCozidas) state.db.carnesCozidas=[];
 }
 
+// Gravação MONÓTONA do banco no aparelho: nunca grava menos do que já está salvo (protege contra
+// sync em segundo plano / sem sinal que poderia apagar um lançamento recente). Retorna o db efetivo.
+function _persistDb(dbObj){
+  let out=dbObj;
+  try{ const raw=localStorage.getItem('petnaturau-db'); if(raw){ const cur=JSON.parse(raw); if(cur && typeof cur==='object' && !_dbVazio(cur)) out=_deepUnion(dbObj, cur); } }catch(e){}
+  try{ localStorage.setItem('petnaturau-db', JSON.stringify(out)); }catch(e){}
+  return out;
+}
 async function saveData() {
   if (!state.db) return;
   // 🛡️ TRAVA DE SEGURANÇA: nunca enviar/gravar dados vazios por cima de dados cheios.
@@ -751,9 +753,9 @@ async function saveData() {
       return;
     }
   }
+  // grava local de forma monótona (une com o que já existe) — nunca perde um registro recente
+  state.db = _persistDb(state.db);
   const body = JSON.stringify(state.db, null, 2);
-  // sempre salva local como backup
-  localStorage.setItem('petnaturau-db', body);
   if (getCentral()) {
     if (_dbVazio(state.db)) {
       toast('🛡️ Proteção: dados vazios nesta aba — não enviei à central (pra não apagar). Recarregue a página.');
@@ -4318,8 +4320,7 @@ function renderEstoqueEmb(){
 
 // ════════ MÓDULOS DO APP DA RENATA (registros MAPA) ════════
 const HIG_CRONOGRAMA=[
-  {freq:'uso', lbl:'A cada uso / lote', ic:'fa-rotate', itens:['Bancadas (após cada uso)','Utensílios','Placas de polietileno (corte)','Fogão 1','Fogão 2','Balança 1','Balança 2','Balança 3','Desidratadora 1','Desidratadora 2','Desidratadora 3','Desidratadora 4','Moedor']},
-  {freq:'diaria', lbl:'Diária (fim do dia)', ic:'fa-sun', itens:['Bancadas (fim do dia)','Pias e cubas','Pisos e ralos','Lixeiras internas','Seladora 1','Seladora 2','Seladora 3']},
+  {freq:'diaria', lbl:'Diária', ic:'fa-sun', itens:['Bancadas','Utensílios','Placas de polietileno (corte)','Pias e cubas','Pisos e ralos','Lixeiras internas','Fogão 1','Fogão 2','Balança 1','Balança 2','Balança 3','Seladora 1','Seladora 2','Seladora 3','Desidratadora 1','Desidratadora 2','Desidratadora 3','Desidratadora 4','Moedor']},
   {freq:'semanal', lbl:'Semanal', ic:'fa-calendar-week', itens:['Paredes','Banheiros / sanitários','Refrigerador 1 (externo)','Freezers (externo)','Estoque de matéria-prima','Estoque de legumes','Escritório','Lixeiras externas']},
   {freq:'quinzenal', lbl:'Quinzenal', ic:'fa-calendar-day', itens:['Portas e maçanetas']},
   {freq:'mensal', lbl:'Mensal', ic:'fa-calendar-days', itens:['Prateleiras','Câmara fria 1','Pallets do estoque de legumes']},
@@ -4451,41 +4452,50 @@ function marcarLimpeza(item, status){
   logAudit('higienização', item+' — '+(status==='refazer'?'precisa refazer':'limpo')+' (dia '+dia+')');
   saveData(); toast(status==='refazer'?('⚠️ '+item+': marque o motivo e a foto'):('✅ '+item+': limpo (dia '+dia+')')); render();
 }
+const _HIG_DICA={diaria:'Faça ao longo do dia e no fim do dia.',semanal:'1× por semana.',quinzenal:'A cada 15 dias.',mensal:'1× no mês.',trimestral:'A cada 3 meses.',semestral:'A cada 6 meses.'};
+function setHigFreq(f){ state.higFreq=f; render(); }
+function _higItemHTML(it, data, dia){
+  const m=_higMap(data[it]); const cur=m[dia]||''; const cj=it.replace(/'/g,"\\'");
+  const limpos=Object.keys(m).filter(d=>m[d]==='limpo').sort((a,b)=>a-b);
+  const refaz=Object.keys(m).filter(d=>m[d]==='refazer').sort((a,b)=>a-b);
+  const nc=(state.db.higNC||{})[(state.today.date||'')+'|'+it]||{};
+  let hist='';
+  if(limpos.length) hist+=`<div style="font-size:11px;color:#2e7d32">Limpo nos dias: ${limpos.join(', ')}</div>`;
+  if(refaz.length) hist+=`<div style="font-size:11px;color:#C0392B">Precisou refazer nos dias: ${refaz.join(', ')}</div>`;
+  if(!limpos.length&&!refaz.length) hist=`<div style="font-size:11px;color:var(--text-3)">sem registro no mês</div>`;
+  return `<div class="pkt-section" style="padding:11px 13px">
+    <div style="font-weight:700;font-size:13px;margin-bottom:8px">${it}</div>
+    <div style="display:flex;gap:8px">
+      <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${cur==='limpo'?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="marcarLimpeza('${cj}','limpo')">${cur==='limpo'?'<i class="fas fa-check"></i> ':''}Limpo</button>
+      <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${cur==='refazer'?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="marcarLimpeza('${cj}','refazer')">${cur==='refazer'?'<i class="fas fa-rotate-right"></i> ':''}Precisa refazer</button>
+    </div>
+    ${cur==='refazer'?`<div style="margin-top:9px;background:#fdf1f0;border:1px solid #f0c8c3;border-radius:9px;padding:9px">
+      <div class="field" style="margin-bottom:7px"><label style="font-size:11px">Motivo da não conformidade</label><input type="text" placeholder="Ex: resíduo na bancada" value="${_esc(nc.motivo||'')}" onchange="setHigNC('${cj}','motivo',this.value)"></div>
+      <div style="font-size:11px;font-weight:600;margin-bottom:3px">Foto da não conformidade</div>
+      <input type="file" accept="image/*" capture="environment" onchange="higNCfoto('${cj}',this)">
+      ${nc.foto?`<img src="${nc.foto}" style="max-width:120px;border-radius:8px;margin-top:6px">`:''}
+      <button class="btn btn-sm" style="margin-top:8px;border-color:#8e44ad;color:#8e44ad" onclick="novoPlanoDe('Higienização — ${it.replace(/'/g,"\\'").replace(/"/g,'&quot;')} (refazer)')"><i class="fas fa-clipboard-list"></i> Abrir plano de ação</button>
+    </div>`:''}
+    <div style="margin-top:7px">${hist}</div>
+  </div>`;
+}
 function renderHigienizacao(){
   const mk=mesKey(); const data=(state.db.higienizacao&&state.db.higienizacao[mk])||{};
   const dia=(state.today.date||'').slice(8,10);
-  let html=_voltar()+_regHeader('Higienização — cronograma por frequência','RE001/POP2 Rev06','Conforme cronograma','#2e7d32',_renataStatus('higienizacao'));
+  if(!state.higFreq || !HIG_CRONOGRAMA.some(g=>g.freq===state.higFreq)) state.higFreq='diaria';
+  const g=HIG_CRONOGRAMA.find(x=>x.freq===state.higFreq)||HIG_CRONOGRAMA[1];
+  let html=_voltar()+_regHeader('Higienização por frequência','RE001/POP2 Rev06','Escolha a frequência e marque só esses itens','#2e7d32',_renataStatus('higienizacao'));
   html+=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
     <button class="btn btn-sm" style="flex:1;min-width:150px;background:#eafaef;border-color:#2e7d32;color:#2e7d32;font-weight:700" onclick="navigate('preop')"><i class="fas fa-circle-check"></i> Higienização — fim do expediente</button>
     <button class="btn btn-sm" style="flex:1;min-width:150px" onclick="navigate('prodlimp')"><i class="fas fa-bottle-droplet"></i> Produtos de limpeza / FISPQ</button></div>`;
-  html+=`<div style="font-size:12px;color:var(--text-2);margin-bottom:6px">Marque cada item <b style="color:#2e7d32">Limpo</b> ou <b style="color:#C0392B">Precisa refazer</b>. No "precisa refazer", registre o <b>motivo</b> e uma <b>foto</b>. Quem está registrando: <b>${getResp()||'—'}</b>. Mês: ${mk.split('-').reverse().join('/')}</div>`;
-  HIG_CRONOGRAMA.forEach(g=>{
-    html+=`<div style="display:flex;align-items:center;gap:7px;margin:16px 2px 8px"><div style="width:4px;height:15px;background:#2e7d32;border-radius:3px"></div><span style="font-size:11px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--text)"><i class="fas ${g.ic}" style="margin-right:4px;color:#2e7d32"></i>${g.lbl}</span>${_periBadge(g.lbl,'semanal')}</div>`;
-    html+=g.itens.map(it=>{ const m=_higMap(data[it]); const cur=m[dia]||''; const cj=it.replace(/'/g,"\\'");
-      const limpos=Object.keys(m).filter(d=>m[d]==='limpo').sort((a,b)=>a-b);
-      const refaz=Object.keys(m).filter(d=>m[d]==='refazer').sort((a,b)=>a-b);
-      const nc=(state.db.higNC||{})[(state.today.date||'')+'|'+it]||{};
-      let hist='';
-      if(limpos.length) hist+=`<div style="font-size:11px;color:#2e7d32">Limpo nos dias: ${limpos.join(', ')}</div>`;
-      if(refaz.length) hist+=`<div style="font-size:11px;color:#C0392B">Precisou refazer nos dias: ${refaz.join(', ')}</div>`;
-      if(!limpos.length&&!refaz.length) hist=`<div style="font-size:11px;color:var(--text-3)">sem registro no mês</div>`;
-      return `<div class="pkt-section" style="padding:11px 13px">
-        <div style="font-weight:700;font-size:13px;margin-bottom:8px">${it}</div>
-        <div style="display:flex;gap:8px">
-          <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${cur==='limpo'?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="marcarLimpeza('${cj}','limpo')">${cur==='limpo'?'<i class="fas fa-check"></i> ':''}Limpo</button>
-          <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${cur==='refazer'?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="marcarLimpeza('${cj}','refazer')">${cur==='refazer'?'<i class="fas fa-rotate-right"></i> ':''}Precisa refazer</button>
-        </div>
-        ${cur==='refazer'?`<div style="margin-top:9px;background:#fdf1f0;border:1px solid #f0c8c3;border-radius:9px;padding:9px">
-          <div class="field" style="margin-bottom:7px"><label style="font-size:11px">Motivo da não conformidade</label><input type="text" placeholder="Ex: resíduo na bancada" value="${_esc(nc.motivo||'')}" onchange="setHigNC('${cj}','motivo',this.value)"></div>
-          <div style="font-size:11px;font-weight:600;margin-bottom:3px">Foto da não conformidade</div>
-          <input type="file" accept="image/*" capture="environment" onchange="higNCfoto('${cj}',this)">
-          ${nc.foto?`<img src="${nc.foto}" style="max-width:120px;border-radius:8px;margin-top:6px">`:''}
-          <button class="btn btn-sm" style="margin-top:8px;border-color:#8e44ad;color:#8e44ad" onclick="novoPlanoDe('Higienização — ${it.replace(/'/g,"\\'").replace(/"/g,'&quot;')} (refazer)')"><i class="fas fa-clipboard-list"></i> Abrir plano de ação</button>
-        </div>`:''}
-        <div style="margin-top:7px">${hist}</div>
-      </div>`;
-    }).join('');
-  });
+  // seletor de frequência — mostra só a frequência escolhida (não enche a tela com tudo)
+  html+=`<div style="font-size:11px;color:var(--text-2);margin:2px 2px 6px"><i class="fas fa-circle-info" style="color:#2e7d32"></i> Toque na frequência que você vai fazer agora. Cada uma tem a <b>sua própria lista</b> — você não precisa preencher as outras.</div>`;
+  html+=`<div style="display:flex;gap:7px;overflow-x:auto;padding:2px 2px 8px;-webkit-overflow-scrolling:touch">`+HIG_CRONOGRAMA.map(f=>{
+    const on=f.freq===state.higFreq; const feitos=f.itens.filter(it=>_higMap(data[it])[dia]==='limpo').length;
+    return `<button class="btn btn-sm" style="flex:0 0 auto;white-space:nowrap;${on?'background:#2e7d32;color:#fff;border-color:#2e7d32':''}" onclick="setHigFreq('${f.freq}')"><i class="fas ${f.ic}"></i> ${f.lbl}${f.freq==='diaria'&&feitos?(' ('+feitos+'/'+f.itens.length+')'):''}</button>`;
+  }).join('')+`</div>`;
+  html+=`<div style="display:flex;align-items:center;gap:7px;margin:10px 2px 8px"><div style="width:4px;height:17px;background:#2e7d32;border-radius:3px"></div><div><div style="font-size:13px;font-weight:800;color:var(--text)"><i class="fas ${g.ic}" style="margin-right:4px;color:#2e7d32"></i>${g.lbl}</div><div style="font-size:11px;color:var(--text-3)">${_HIG_DICA[g.freq]||''} · ${g.itens.length} ${g.itens.length>1?'itens':'item'} · Mês ${mk.split('-').reverse().join('/')} · por ${getResp()||'—'}</div></div></div>`;
+  html+=g.itens.map(it=>_higItemHTML(it, data, dia)).join('');
   document.getElementById('content').innerHTML=html;
 }
 // ── RE003/POP2 — INSPEÇÃO PRÉ-OPERACIONAL (liberação da produção) ──
