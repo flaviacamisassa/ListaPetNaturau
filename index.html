@@ -493,7 +493,7 @@ function checkAuthCallback() {
 
 // ── DATA PERSISTENCE ─────────────────────────────────────
 // ── CENTRAL DE DADOS (Apps Script) — arquivo compartilhado ──
-const APP_BUILD='28dez-f';
+const APP_BUILD='28dez-g';
 function _centralSufixo(){ try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); return m?('·'+m[1].slice(-5)):''; }catch(e){ return ''; } }
 // Indicador de sincronização: 'ok' = subiu pra central · 'erro'/'pendente' = ainda só no aparelho
 function _setSync(st){
@@ -4785,7 +4785,7 @@ function verAguaReg(id){ const r=(state.db.aguaReg||[]).find(x=>x.id===id); if(!
   let anexo;
   if(r.anexo){ const isPdf=/^data:application\/pdf/.test(r.anexo);
     anexo = isPdf
-      ? `<a href="${r.anexo}" target="_blank" class="btn btn-full" style="margin-top:12px;background:#16a085;color:#fff;border-color:#16a085"><i class="fas fa-file-pdf"></i> Abrir conta anexada (PDF)</a>`
+      ? `<button type="button" class="btn btn-full" data-src="${r.anexo}" onclick="abrirPDF(this.dataset.src)" style="margin-top:12px;background:#16a085;color:#fff;border-color:#16a085"><i class="fas fa-file-pdf"></i> Abrir conta anexada (PDF)</button>`
       : `<div style="margin-top:12px"><div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-2);margin-bottom:5px">Conta anexada</div><img src="${r.anexo}" onclick="abrirFoto(this.src)" title="Clique para ampliar" style="max-width:100%;border:1px solid var(--border);border-radius:8px;display:block;cursor:zoom-in"><div style="font-size:10px;color:var(--text-3);margin-top:3px"><i class="fas fa-magnifying-glass-plus"></i> Toque na imagem para abrir em tamanho grande.</div></div>`;
   } else { anexo=`<div style="font-size:11px;color:var(--text-3);margin-top:12px">Nenhum anexo foi guardado neste registro.</div>`; }
   const verif=_verifRegBlock('aguaReg', r.id);
@@ -4811,23 +4811,29 @@ const _REGLBL={
 const _REG_ANEXO_KEYS=['anexo','foto','certificado','comprovante','docFoto','laudo'];
 function _isDataURL(v){ return typeof v==='string' && v.indexOf('data:')===0; }
 // Visualizador de foto/NF em tela cheia (data: URLs não abrem em nova aba no celular → abrimos dentro do app)
+function _dataURLtoBlob(src){ const arr=src.split(','); const mime=(arr[0].match(/:(.*?);/)||[])[1]||'application/octet-stream'; const bin=atob(arr[1]); let n=bin.length; const u8=new Uint8Array(n); while(n--) u8[n]=bin.charCodeAt(n); return new Blob([u8],{type:mime}); }
+// Abre PDF de forma confiável (data: URL vira blob — data: PDF abre em branco no Chrome e no iPhone)
+function abrirPDF(src){ if(!src) return;
+  try{ let url=src;
+    if(src.indexOf('data:')===0){ url=URL.createObjectURL(_dataURLtoBlob(src)); setTimeout(()=>{ try{ URL.revokeObjectURL(url); }catch(e){} }, 120000); }
+    const w=window.open(url,'_blank');
+    if(!w){ const a=document.createElement('a'); a.href=url; a.download='documento.pdf'; document.body.appendChild(a); a.click(); a.remove(); }
+  }catch(e){ toast('⚠️ Não consegui abrir o PDF.'); }
+}
 function abrirFoto(src){
   if(!src) return;
+  const isPdf=/^data:application\/pdf/.test(src)||/\.pdf($|\?)/i.test(src);
+  if(isPdf){ abrirPDF(src); return; }
   let ov=document.getElementById('foto-lightbox'); if(ov) ov.remove();
-  const isPdf=/^data:application\/pdf/.test(src);
   ov=document.createElement('div'); ov.id='foto-lightbox';
   ov.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.93);display:flex;align-items:center;justify-content:center;overscroll-behavior:contain';
   const bar=document.createElement('div');
   bar.style.cssText='position:absolute;top:0;left:0;right:0;z-index:2;display:flex;gap:10px;justify-content:space-between;align-items:center;padding:12px 14px;color:#fff;background:linear-gradient(rgba(0,0,0,.55),transparent)';
-  bar.innerHTML='<span style="font-size:12.5px;font-weight:700;line-height:1.3">'+(isPdf?'<i class="fas fa-file-pdf"></i> Nota fiscal (PDF)':'<i class="fas fa-magnifying-glass-plus"></i> Toque na imagem p/ ampliar · arraste p/ mover')+'</span>';
+  bar.innerHTML='<span style="font-size:12.5px;font-weight:700;line-height:1.3"><i class="fas fa-magnifying-glass-plus"></i> Toque na imagem p/ ampliar · arraste p/ mover</span>';
   const close=document.createElement('button'); close.innerHTML='<i class="fas fa-xmark"></i> Fechar';
   close.style.cssText='background:#fff;color:#111;border:none;border-radius:20px;padding:8px 15px;font-weight:700;font-size:14px;cursor:pointer;flex:0 0 auto';
   close.onclick=()=>ov.remove(); bar.appendChild(close); ov.appendChild(bar);
-  if(isPdf){
-    const fr=document.createElement('iframe'); fr.src=src;
-    fr.style.cssText='width:96vw;height:84vh;border:0;background:#fff;border-radius:8px;margin-top:38px';
-    ov.appendChild(fr);
-  } else {
+  {
     const wrap=document.createElement('div');
     wrap.style.cssText='width:100vw;height:100vh;overflow:auto;display:flex;align-items:center;justify-content:center;-webkit-overflow-scrolling:touch';
     const img=document.createElement('img'); img.src=src;
