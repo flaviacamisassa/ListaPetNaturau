@@ -493,7 +493,7 @@ function checkAuthCallback() {
 
 // ── DATA PERSISTENCE ─────────────────────────────────────
 // ── CENTRAL DE DADOS (Apps Script) — arquivo compartilhado ──
-const APP_BUILD='28dez-j';
+const APP_BUILD='28dez-k';
 function _centralSufixo(){ try{ const m=getCentral().match(/\/([A-Za-z0-9_-]{10,})\/exec/); return m?('·'+m[1].slice(-5)):''; }catch(e){ return ''; } }
 // Indicador de sincronização: 'ok' = subiu pra central · 'erro'/'pendente' = ainda só no aparelho
 function _setSync(st){
@@ -753,9 +753,9 @@ async function saveData() {
       return;
     }
   }
-  // grava local de forma monótona (une com o que já existe) — nunca perde um registro recente
-  state.db = _persistDb(state.db);
+  // grava local o estado atual (autoridade da ação do usuário — respeita desmarcar/apagar)
   const body = JSON.stringify(state.db, null, 2);
+  try{ localStorage.setItem('petnaturau-db', body); }catch(e){}
   if (getCentral()) {
     if (_dbVazio(state.db)) {
       toast('🛡️ Proteção: dados vazios nesta aba — não enviei à central (pra não apagar). Recarregue a página.');
@@ -4447,10 +4447,16 @@ function marcarLimpeza(item, status){
   if(!state.db.higienizacao[mk]) state.db.higienizacao[mk]={};
   const m=_higMap(state.db.higienizacao[mk][item]);
   const dia=(state.today.date||'').slice(8,10);
+  // Tocar de novo no mesmo botão desfaz a marcação do dia (clique por engano)
+  if(m[dia]===status){
+    delete m[dia]; state.db.higienizacao[mk][item]=m;
+    logAudit('higienização — desmarcou', item+' (dia '+dia+')');
+    saveData(); toast('↩️ '+item+': desmarcado (dia '+dia+')'); render(); return;
+  }
   m[dia]=status;
   state.db.higienizacao[mk][item]=m;
   logAudit('higienização', item+' — '+(status==='refazer'?'precisa refazer':'limpo')+' (dia '+dia+')');
-  saveData(); toast(status==='refazer'?('⚠️ '+item+': marque o motivo e a foto'):('✅ '+item+': limpo (dia '+dia+')')); render();
+  saveData(); toast(status==='refazer'?('⚠️ '+item+': marque o motivo e a foto'):('✅ '+item+': limpo (dia '+dia+') · toque de novo p/ desfazer')); render();
 }
 const _HIG_DICA={diaria:'Faça ao longo do dia e no fim do dia.',semanal:'1× por semana.',quinzenal:'A cada 15 dias.',mensal:'1× no mês.',trimestral:'A cada 3 meses.',semestral:'A cada 6 meses.'};
 function setHigFreq(f){ state.higFreq=f; render(); }
@@ -4469,6 +4475,7 @@ function _higItemHTML(it, data, dia){
       <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${cur==='limpo'?'background:var(--green);color:#fff;border-color:var(--green)':''}" onclick="marcarLimpeza('${cj}','limpo')">${cur==='limpo'?'<i class="fas fa-check"></i> ':''}Limpo</button>
       <button class="btn" style="flex:1;padding:10px 6px;font-weight:700;${cur==='refazer'?'background:#C0392B;color:#fff;border-color:#C0392B':''}" onclick="marcarLimpeza('${cj}','refazer')">${cur==='refazer'?'<i class="fas fa-rotate-right"></i> ':''}Precisa refazer</button>
     </div>
+    ${cur?`<div style="font-size:10.5px;color:var(--text-3);margin-top:5px"><i class="fas fa-rotate-left"></i> Marcou sem querer? Toque de novo no mesmo botão (${cur==='limpo'?'Limpo':'Precisa refazer'}) pra desfazer.</div>`:''}
     ${cur==='refazer'?`<div style="margin-top:9px;background:#fdf1f0;border:1px solid #f0c8c3;border-radius:9px;padding:9px">
       <div class="field" style="margin-bottom:7px"><label style="font-size:11px">Motivo da não conformidade</label><input type="text" placeholder="Ex: resíduo na bancada" value="${_esc(nc.motivo||'')}" onchange="setHigNC('${cj}','motivo',this.value)"></div>
       <div style="font-size:11px;font-weight:600;margin-bottom:3px">Foto da não conformidade</div>
